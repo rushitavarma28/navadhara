@@ -5,6 +5,7 @@ import { CELL, GRID, WORLD } from '../game/constants'
 import { getBuildingDef, footprintOf } from '../game/catalog'
 import type { PlacedBuilding } from '../game/types'
 import { useGame } from '../game/store'
+import { dayLight } from '../game/sim'
 import { getBillboardMaterial } from './materials'
 import { getGroundTexture } from './textures'
 import { matBody, matNeon } from './materials'
@@ -180,6 +181,20 @@ export function StreetLights({ buildings }: { buildings: PlacedBuilding[] }) {
   const poles = useRef<THREE.InstancedMesh>(null)
   const heads = useRef<THREE.InstancedMesh>(null)
   const glows = useRef<THREE.InstancedMesh>(null)
+  const headMat = useRef<THREE.MeshBasicMaterial>(null)
+  const glowMat = useRef<THREE.MeshBasicMaterial>(null)
+  const lampOff = useMemo(() => new THREE.Color('#6b6252'), [])
+  const lampOn = useMemo(() => new THREE.Color('#ffe2a8'), [])
+  const tmpColor = useMemo(() => new THREE.Color(), [])
+
+  // Street lights stay off in daylight and switch on as the sun sets.
+  useFrame(() => {
+    const gs = useGame.getState()
+    const night = 1 - dayLight(gs.clock)
+    const on = Math.max(0, Math.min(1, (night - 0.35) / 0.45))
+    if (headMat.current) headMat.current.color.copy(tmpColor.copy(lampOff).lerp(lampOn, on))
+    if (glowMat.current) glowMat.current.opacity = on * 0.26
+  })
 
   const spots = useMemo(() => {
     const { roads } = roadAndOccupancy(buildings)
@@ -227,18 +242,40 @@ export function StreetLights({ buildings }: { buildings: PlacedBuilding[] }) {
       </instancedMesh>
       <instancedMesh ref={heads} args={[undefined, undefined, Math.max(1, spots.length)]}>
         <boxGeometry args={[0.9, 0.1, 0.28]} />
-        <meshBasicMaterial color="#ffe2a8" toneMapped={false} />
+        <meshBasicMaterial ref={headMat} color="#ffe2a8" toneMapped={false} />
       </instancedMesh>
       <instancedMesh ref={glows} args={[undefined, undefined, Math.max(1, spots.length)]}>
         <sphereGeometry args={[0.28, 8, 8]} />
-        <meshBasicMaterial color="#ffd9a0" transparent opacity={0.22} depthWrite={false} toneMapped={false} />
+        <meshBasicMaterial ref={glowMat} color="#ffd9a0" transparent opacity={0.22} depthWrite={false} toneMapped={false} />
       </instancedMesh>
     </group>
   )
 }
 
-export function StreetBazaar({ buildings }: { buildings: PlacedBuilding[] }) {
-  const spots = useMemo(() => {
+export interface StallSpot {
+  x: number
+  z: number
+  rot: number
+  tone: { cloth: string; neon: string; goods: string }
+  seed: number
+  key: string
+  name: string
+}
+
+const STALL_NAMES = [
+  'Dosa Corner',
+  'Chai Point',
+  'Vada Pav Stall',
+  'Samosa Cart',
+  'Juice Wala',
+  'Momos Cart',
+  'Pani Puri Stand',
+  'Kebab Roll Stall',
+]
+
+/** Street-food stall positions beside roads (shared by rendering + walk-mode interaction). */
+export function streetStallSpots(buildings: PlacedBuilding[]): StallSpot[] {
+  {
     const { roads, occupied } = roadAndOccupancy(buildings)
     const dirs = [
       { dx: 0, dz: -1 },
@@ -252,13 +289,7 @@ export function StreetBazaar({ buildings }: { buildings: PlacedBuilding[] }) {
       { cloth: '#ff5fa8', neon: '#ff3d9a', goods: '#f2b6cd' },
       { cloth: '#7f8dff', neon: '#8b5cff', goods: '#c7c2ff' },
     ]
-    const out: {
-      x: number
-      z: number
-      rot: number
-      tone: (typeof palette)[number]
-      seed: number
-    }[] = []
+    const out: StallSpot[] = []
     const keys = [...roads].sort()
     for (const key of keys) {
       const [x, z] = key.split(',').map(Number)
@@ -275,11 +306,17 @@ export function StreetBazaar({ buildings }: { buildings: PlacedBuilding[] }) {
         rot: n.dx !== 0 ? Math.PI / 2 : 0,
         tone: palette[(x + z) % palette.length],
         seed: x * 5 + z * 3,
+        key: `stall-${x}-${z}-${out.length}`,
+        name: STALL_NAMES[out.length % STALL_NAMES.length],
       })
       if (out.length >= 14) break
     }
     return out
-  }, [buildings])
+  }
+}
+
+export function StreetBazaar({ buildings }: { buildings: PlacedBuilding[] }) {
+  const spots = useMemo(() => streetStallSpots(buildings), [buildings])
 
   return (
     <group>
@@ -388,8 +425,22 @@ export function CityBillboards() {
               <boxGeometry args={[0.08, ad.w / 2 + 0.5, 0.3]} />
               <primitive object={matNeon('#ff3d9a')} attach="material" />
             </mesh>
-            <mesh position={[0, -ad.w / 4 - 1.4, 0]}>
-              <boxGeometry args={[0.22, 3, 0.22]} />
+            {/* twin support poles running from the ground up into the panel back */}
+            {[-1, 1].map((s) => (
+              <group key={s}>
+                <mesh position={[s * ad.w * 0.32, (-ad.pos[1] - ad.w / 4 + 0.4) / 2, -0.42]} castShadow>
+                  <boxGeometry args={[0.3, ad.pos[1] - ad.w / 4 + 0.4, 0.3]} />
+                  <primitive object={matBody('#2a3543', 0.4, 0.8)} attach="material" />
+                </mesh>
+                <mesh position={[s * ad.w * 0.32, -ad.pos[1] + 0.25, -0.42]}>
+                  <boxGeometry args={[0.95, 0.5, 0.95]} />
+                  <primitive object={matBody('#4a5560', 0.9, 0.05)} attach="material" />
+                </mesh>
+              </group>
+            ))}
+            {/* cross brace between the poles */}
+            <mesh position={[0, -ad.pos[1] * 0.55, -0.42]}>
+              <boxGeometry args={[ad.w * 0.64, 0.14, 0.14]} />
               <primitive object={matBody('#2a3543', 0.4, 0.8)} attach="material" />
             </mesh>
             <mesh position={[0, ad.w / 4 + 0.1, 0]}>

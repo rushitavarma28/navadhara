@@ -5,6 +5,7 @@ import { useGame } from '../game/store'
 import { CELL, GRID, HALF } from '../game/constants'
 import { getBuildingDef, footprintOf } from '../game/catalog'
 import { Avatar, type AvatarMotion } from './Avatar'
+import { streetStallSpots } from './CityProps'
 
 interface Collider {
   minX: number
@@ -28,6 +29,7 @@ export function PlayerController() {
   const setAvatarPos = useGame((s) => s.setAvatarPos)
   const visitBuilding = useGame((s) => s.visitBuilding)
   const setNearby = useGame((s) => s.setNearbyBuilding)
+  const setNearbyStall = useGame((s) => s.setNearbyStall)
 
   const group = useRef<THREE.Group>(null)
   const motion = useRef<AvatarMotion>({ speed: 0, running: false, grounded: true, vy: 0 })
@@ -80,6 +82,8 @@ export function PlayerController() {
     }
     return out
   }, [buildings])
+
+  const stallSpots = useMemo(() => streetStallSpots(buildings), [buildings])
 
   const blockedAt = (x: number, z: number) => {
     if (x < -HALF + 1.2 || x > HALF - 1.2 || z < -HALF + 1.2 || z > HALF - 1.2) return true
@@ -318,8 +322,20 @@ export function PlayerController() {
         }
       }
       if (best !== gs.nearbyBuildingId) setNearby(best)
+      // Street-food stalls: walk up and eat.
+      let stallBest: { key: string; name: string } | null = null
+      let stallDist = 2.6
+      for (const sp of stallSpots) {
+        const d = Math.hypot(sp.x - pos.current.x, sp.z - pos.current.z)
+        if (d < stallDist) {
+          stallDist = d
+          stallBest = { key: sp.key, name: sp.name }
+        }
+      }
+      if (stallBest?.key !== gs.nearbyStall?.key) setNearbyStall(stallBest)
     }
     if (gs.cameraMode !== 'avatar' && gs.nearbyBuildingId) setNearby(null)
+    if (gs.cameraMode !== 'avatar' && gs.nearbyStall) setNearbyStall(null)
   })
 
   useEffect(() => {

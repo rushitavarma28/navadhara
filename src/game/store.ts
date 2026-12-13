@@ -100,9 +100,13 @@ export interface NavadharaStore extends GameSlice {
   toastSeq: number
   ghost: { x: number; z: number; valid: boolean; reason: string } | null
   nearbyBuildingId: string | null
+  nearbyStall: { key: string; name: string } | null
+  snackUntil: number
   viewReset: number
   setGhost: (ghost: { x: number; z: number; valid: boolean; reason: string } | null) => void
   setNearbyBuilding: (id: string | null) => void
+  setNearbyStall: (stall: { key: string; name: string } | null) => void
+  eatAtStall: () => PlaceResult
   resetView: () => void
 
   // navigation / screens
@@ -241,6 +245,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
       merged.festival,
       merged.clock,
       merged.stage,
+      merged.snackUntil > Date.now(),
     )
     let resources = { ...merged.resources }
     let notifications = [...merged.notifications]
@@ -350,11 +355,33 @@ export const useGame = create<NavadharaStore>((set, get) => {
     toastSeq: 0,
     ghost: null,
     nearbyBuildingId: null,
+    nearbyStall: null,
+    snackUntil: 0,
     viewReset: 0,
 
     setGhost: (ghost) => set({ ghost }),
 
     setNearbyBuilding: (id) => set({ nearbyBuildingId: id }),
+
+    setNearbyStall: (stall) => set({ nearbyStall: stall }),
+
+    eatAtStall: () => {
+      const s = get()
+      const stall = s.nearbyStall
+      if (!stall) return { ok: false, reason: 'Walk up to a street-food stall first' }
+      if (s.resources.credits < 25) {
+        addNotification('warning', 'Not enough credits', `A snack at ${stall.name} costs ₹25.`)
+        return { ok: false, reason: 'Need ₹25 for a snack' }
+      }
+      commit({
+        resources: { ...s.resources, credits: s.resources.credits - 25 },
+        snackUntil: Date.now() + 120000,
+        stats: { ...s.stats, visits: s.stats.visits + 1 },
+      })
+      addNotification('success', `Ate at ${stall.name}`, 'Hot and fresh off the grill! +4 happiness for a while. (-₹25)')
+      audio.play('click')
+      return { ok: true }
+    },
 
     resetView: () => {
       const s = get()
@@ -659,6 +686,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
           s.festival,
           s.clock,
           s.stage,
+          s.snackUntil > Date.now(),
         ),
       })
       addNotification(

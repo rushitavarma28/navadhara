@@ -306,6 +306,7 @@ export function computeDerived(
   festival: ActiveFestival | null,
   clock: GameClock,
   stage: number,
+  snackActive = false,
 ): DerivedStats {
   const fx = researchEffects(researched)
   let energyGen = 10
@@ -395,6 +396,7 @@ export function computeDerived(
     overCapacity +
     fx.happinessBoost +
     (researchEffects(researched).techBoost > 0 ? 4 : 0) +
+    (snackActive ? 4 : 0) +
     (festivalActive ? 10 : 0)
   happiness = Math.max(3, Math.min(100, happiness))
 

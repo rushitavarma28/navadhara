@@ -370,26 +370,43 @@ function TutorialCard() {
 
 function NearbyPrompt() {
   const nearby = useGame((s) => s.nearbyBuildingId)
+  const nearbyStall = useGame((s) => s.nearbyStall)
   const buildings = useGame((s) => s.buildings)
   const cameraMode = useGame((s) => s.cameraMode)
   const modal = useGame((s) => s.modal)
   const visit = useGame((s) => s.visitBuilding)
+  const eatAtStall = useGame((s) => s.eatAtStall)
   const b = nearby ? buildings.find((x) => x.id === nearby) : null
   const def = b ? getBuildingDef(b.typeId) : null
 
   useEffect(() => {
-    if (!nearby) return
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== 'KeyE') return
       const el = document.activeElement as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
-      visit(nearby)
+      const s = useGame.getState()
+      if (s.nearbyBuildingId) s.visitBuilding(s.nearbyBuildingId)
+      else if (s.nearbyStall) s.eatAtStall()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [nearby, visit])
+  }, [])
 
-  if (!b || !def || cameraMode !== 'avatar' || modal) return null
+  if (cameraMode !== 'avatar' || modal) return null
+
+  if (!b || !def) {
+    if (!nearbyStall) return null
+    return (
+      <div className="nearby glass">
+        <div className="nearby-icon"><Icon name="chat" size={18} /></div>
+        <div className="nearby-body">
+          <div className="nearby-title">{nearbyStall.name} <span>STREET FOOD</span></div>
+          <div className="nearby-sub">Press <kbd>E</kbd> to eat · ₹25 snack · +happiness</div>
+        </div>
+        <button className="btn primary small" onClick={() => eatAtStall()}>Eat ₹25</button>
+      </div>
+    )
+  }
   return (
     <div className="nearby glass">
       <div className="nearby-icon"><Icon name="pin" size={18} /></div>
