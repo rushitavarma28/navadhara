@@ -548,25 +548,41 @@ export function getGroundTexture() {
   const size = 512
   const c = makeCanvas(size, size)
   const ctx = c.getContext('2d')!
-  ctx.fillStyle = '#0d1626'
+  // Default floor is lawn: layered greens so built-up blocks read clearly.
+  ctx.fillStyle = '#1e4429'
   ctx.fillRect(0, 0, size, size)
   const g = ctx.createLinearGradient(0, 0, size, size)
-  g.addColorStop(0, 'rgba(30,60,95,0.35)')
-  g.addColorStop(0.5, 'rgba(14,24,40,0.15)')
-  g.addColorStop(1, 'rgba(42,32,80,0.3)')
+  g.addColorStop(0, 'rgba(52,122,70,0.38)')
+  g.addColorStop(0.5, 'rgba(30,74,44,0.18)')
+  g.addColorStop(1, 'rgba(64,138,80,0.3)')
   ctx.fillStyle = g
   ctx.fillRect(0, 0, size, size)
-  // speckle
-  for (let i = 0; i < 5000; i++) {
-    const a = Math.random() * 0.055
-    ctx.fillStyle = `rgba(180,220,255,${a})`
-    ctx.fillRect(Math.random() * size, Math.random() * size, 1, 1)
+  // mowing bands
+  ctx.fillStyle = 'rgba(255,255,255,0.035)'
+  ctx.fillRect(0, 0, size, size / 2)
+  // speckle + blade strokes
+  for (let i = 0; i < 5200; i++) {
+    const x = Math.random() * size
+    const y = Math.random() * size
+    const light = Math.random() < 0.5
+    ctx.fillStyle = light ? `rgba(170,235,180,${Math.random() * 0.07})` : `rgba(6,28,14,${Math.random() * 0.14})`
+    ctx.fillRect(x, y, 1.4, 1.4)
   }
-  // grid
-  ctx.strokeStyle = 'rgba(90,210,255,0.15)'
+  for (let i = 0; i < 2400; i++) {
+    const x = Math.random() * size
+    const y = Math.random() * size
+    ctx.strokeStyle = Math.random() < 0.5 ? 'rgba(150,230,165,0.12)' : 'rgba(10,40,20,0.16)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.lineTo(x + (Math.random() - 0.5) * 2, y - 2 - Math.random() * 2.5)
+    ctx.stroke()
+  }
+  // build-grid lines (faint so cells stay readable under buildings/roads)
+  ctx.strokeStyle = 'rgba(235,255,240,0.13)'
   ctx.lineWidth = 2
   ctx.strokeRect(0, 0, size, size)
-  ctx.strokeStyle = 'rgba(80,200,255,0.04)'
+  ctx.strokeStyle = 'rgba(235,255,240,0.05)'
   ctx.lineWidth = 1
   ctx.beginPath()
   ctx.moveTo(size / 2, 0)
@@ -574,12 +590,6 @@ export function getGroundTexture() {
   ctx.moveTo(0, size / 2)
   ctx.lineTo(size, size / 2)
   ctx.stroke()
-  // node glow
-  const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, 46)
-  rg.addColorStop(0, 'rgba(34,227,255,0.16)')
-  rg.addColorStop(1, 'rgba(34,227,255,0)')
-  ctx.fillStyle = rg
-  ctx.fillRect(0, 0, 92, 92)
   groundTexture = tex(c)
   groundTexture.wrapS = groundTexture.wrapT = THREE.RepeatWrapping
   groundTexture.repeat.set(30, 30)

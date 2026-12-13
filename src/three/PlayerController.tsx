@@ -38,7 +38,7 @@ export function PlayerController() {
   const velocity = useRef(new THREE.Vector2())
   const facing = useRef(0)
   const yaw = useRef(0.9)
-  const pitch = useRef(0.34)
+  const pitch = useRef(0.18)
   const zoom = useRef(8.4)
   const dragging = useRef(false)
   const lastPointer = useRef({ x: 0, y: 0 })
@@ -52,13 +52,31 @@ export function PlayerController() {
     for (const b of buildings) {
       if (b.typeId === 'road') continue
       const def = getBuildingDef(b.typeId)
-      if (!def) continue
+      if (!def || def.walkable) continue
       const [w, d] = footprintOf(def, b.rotation)
       const minX = (b.x - GRID / 2) * CELL
       const maxX = (b.x + w - GRID / 2) * CELL
       const minZ = (b.z - GRID / 2) * CELL
       const maxZ = (b.z + d - GRID / 2) * CELL
       out.push({ minX, maxX, minZ, maxZ, height: def.height * (1 + (b.tier - 1) * 0.2), id: b.id })
+    }
+    return out
+  }, [buildings])
+
+  // Walkable surfaces (lawns): no collision, but the avatar rides on top.
+  const walkables = useMemo(() => {
+    const out: { minX: number; maxX: number; minZ: number; maxZ: number; top: number }[] = []
+    for (const b of buildings) {
+      const def = getBuildingDef(b.typeId)
+      if (!def?.walkable) continue
+      const [w, d] = footprintOf(def, b.rotation)
+      out.push({
+        minX: (b.x - GRID / 2) * CELL,
+        maxX: (b.x + w - GRID / 2) * CELL,
+        minZ: (b.z - GRID / 2) * CELL,
+        maxZ: (b.z + d - GRID / 2) * CELL,
+        top: def.walkTop ?? 0.15,
+      })
     }
     return out
   }, [buildings])
@@ -204,7 +222,18 @@ export function PlayerController() {
     } else {
       group.current.userData.jumpY = jumpY
     }
-    group.current.position.set(pos.current.x, 0.04 + (group.current.userData.jumpY ?? 0), pos.current.z)
+    // Ride up onto walkable surfaces (grass) instead of sinking into them.
+    let targetGround = 0
+    for (const w of walkables) {
+      if (pos.current.x > w.minX && pos.current.x < w.maxX && pos.current.z > w.minZ && pos.current.z < w.maxZ)
+        targetGround = Math.max(targetGround, w.top)
+    }
+    const prevGround = group.current.userData.groundY ?? 0
+    const groundY = grounded.current
+      ? prevGround + (targetGround - prevGround) * (1 - Math.exp(-12 * dtc))
+      : targetGround
+    group.current.userData.groundY = groundY
+    group.current.position.set(pos.current.x, 0.04 + groundY + (group.current.userData.jumpY ?? 0), pos.current.z)
 
     const planar = velocity.current.length()
     const moving = planar > 0.15
@@ -226,7 +255,7 @@ export function PlayerController() {
     if (gs.screen === 'game' && gs.cameraMode === 'avatar') {
       const horizontal = Math.cos(pitch.current) * zoom.current
       const vertical = Math.sin(pitch.current) * zoom.current
-      const origin = new THREE.Vector3(pos.current.x, 1.35 + (group.current.userData.jumpY ?? 0), pos.current.z)
+      const origin = new THREE.Vector3(pos.current.x, 1.35 + groundY + (group.current.userData.jumpY ?? 0), pos.current.z)
       let camDist = zoom.current
       const dirX = Math.sin(yaw.current)
       const dirZ = Math.cos(yaw.current)

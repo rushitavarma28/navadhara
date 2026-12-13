@@ -53,17 +53,17 @@ export function CityPlatform() {
       </mesh>
       <mesh position={[0, -1.15, 0]} receiveShadow>
         <boxGeometry args={[WORLD + 10, 2.3, WORLD + 10]} />
-        <meshStandardMaterial color="#0b1420" roughness={0.8} metalness={0.35} />
+        <meshStandardMaterial color="#2e2117" roughness={0.95} metalness={0.05} />
       </mesh>
       <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry args={[WORLD, WORLD]} />
         <meshStandardMaterial
           map={ground}
-          color="#e8f4ff"
-          roughness={0.68}
-          metalness={0.24}
-          emissive="#123a58"
-          emissiveIntensity={1}
+          color="#eafff2"
+          roughness={0.95}
+          metalness={0.02}
+          emissive="#10331f"
+          emissiveIntensity={0.85}
         />
       </mesh>
       {/* platform rim */}

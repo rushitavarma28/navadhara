@@ -172,23 +172,368 @@ function CityEnvironment() {
   return null
 }
 
+/* ───────────────────────── sky: sun, moon, clouds, stars, comets ───────────────────────── */
+
+function makeGlowTexture() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 128
+  const ctx = c.getContext('2d')!
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
+  g.addColorStop(0, 'rgba(255,255,255,1)')
+  g.addColorStop(0.25, 'rgba(255,255,255,0.55)')
+  g.addColorStop(0.6, 'rgba(255,255,255,0.16)')
+  g.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 128, 128)
+  const t = new THREE.CanvasTexture(c)
+  return t
+}
+let sharedGlow: THREE.Texture | null = null
+const glowTexture = () => (sharedGlow ??= makeGlowTexture())
+
+const hourOfDay = (clock: { totalHours: number }) => clock.totalHours % 24
+const nightFactorOf = (clock: Parameters<typeof dayLight>[0]) => {
+  const day = dayLight(clock)
+  return Math.max(0, Math.min(1, (0.28 - day) / 0.28))
+}
+
+/** Sky gradient stops by hour: [hour, top, horizon]. */
+const SKY_STOPS: [number, string, string][] = [
+  [0, '#02040c', '#0a1226'],
+  [5, '#02040c', '#0a1226'],
+  [6.5, '#2c4a7d', '#ff9e64'],
+  [8, '#4f9fd8', '#ffd9a8'],
+  [12, '#2f7fd0', '#bfe6ff'],
+  [16.5, '#3a76c4', '#cfe4f5'],
+  [18.3, '#4a3a7a', '#ff8a5c'],
+  [19.3, '#1c2447', '#7a3a63'],
+  [20.5, '#02040c', '#0a1226'],
+  [24, '#02040c', '#0a1226'],
+]
+
+function SunAndMoon() {
+  const sun = useRef<THREE.Group>(null)
+  const moon = useRef<THREE.Group>(null)
+  const sunMat = useRef<THREE.MeshBasicMaterial>(null)
+  const sunGlow = useRef<THREE.SpriteMaterial>(null)
+  const moonGlow = useRef<THREE.SpriteMaterial>(null)
+  const warm = useMemo(() => new THREE.Color('#ff8a3c'), [])
+  const noon = useMemo(() => new THREE.Color('#fff2b8'), [])
+  const tmp = useMemo(() => new THREE.Color(), [])
+
+  useFrame(() => {
+    const gs = useGame.getState()
+    const h = hourOfDay(gs.clock)
+    if (sun.current) {
+      const sp = (h - 6) / 12
+      const elev = Math.sin(sp * Math.PI)
+      const vis = sp > -0.04 && sp < 1.04 && elev > 0.015
+      sun.current.visible = vis
+      if (vis) {
+        const x = Math.cos(sp * Math.PI) * 420
+        const y = Math.max(6, elev * 185)
+        sun.current.position.set(x, y, -190)
+        tmp.copy(warm).lerp(noon, Math.min(1, elev * 1.6))
+        if (sunMat.current) sunMat.current.color.copy(tmp)
+        if (sunGlow.current) {
+          sunGlow.current.color.copy(tmp)
+          sunGlow.current.opacity = 0.35 + elev * 0.5
+        }
+      }
+    }
+    if (moon.current) {
+      const nightHour = h >= 18.5 ? h - 18.5 : h + 5.5
+      const mp = nightHour / 11
+      const nf = nightFactorOf(gs.clock)
+      const elev = Math.sin(mp * Math.PI)
+      moon.current.visible = mp >= 0 && mp <= 1 && nf > 0.04
+      if (moon.current.visible) {
+        moon.current.position.set(-Math.cos(mp * Math.PI) * 410, Math.max(10, elev * 210), -170)
+      }
+      if (moonGlow.current) moonGlow.current.opacity = nf * 0.4
+    }
+  })
+
+  return (
+    <>
+      <group ref={sun}>
+        <mesh>
+          <sphereGeometry args={[17, 20, 16]} />
+          <meshBasicMaterial ref={sunMat} color="#fff2b8" fog={false} toneMapped={false} />
+        </mesh>
+        <sprite scale={[155, 155, 1]}>
+          <spriteMaterial ref={sunGlow} map={glowTexture()} color="#ffb84d" transparent opacity={0.7} depthWrite={false} fog={false} toneMapped={false} />
+        </sprite>
+      </group>
+      <group ref={moon}>
+        <mesh>
+          <sphereGeometry args={[10, 20, 16]} />
+          <meshBasicMaterial color="#e6eeff" fog={false} toneMapped={false} />
+        </mesh>
+        <sprite scale={[52, 52, 1]}>
+          <spriteMaterial ref={moonGlow} map={glowTexture()} color="#bcd4ff" transparent opacity={0.3} depthWrite={false} fog={false} toneMapped={false} />
+        </sprite>
+      </group>
+    </>
+  )
+}
+
+function SkyClouds() {
+  const group = useRef<THREE.Group>(null)
+  const mat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.88,
+        roughness: 1,
+        metalness: 0,
+        depthWrite: false,
+        fog: false,
+        emissive: '#ffffff',
+        emissiveIntensity: 0.12,
+      }),
+    [],
+  )
+  const clouds = useMemo(() => {
+    return Array.from({ length: 12 }, (_, i) => {
+      const a = (i / 12) * Math.PI * 2 + Math.sin(i * 37.7) * 0.35
+      const r = 160 + ((Math.sin(i * 91.3) * 0.5 + 0.5) * 110)
+      const s = 15 + ((Math.sin(i * 57.1) * 0.5 + 0.5) * 15)
+      return {
+        x: Math.cos(a) * r,
+        z: Math.sin(a) * r,
+        y: 38 + ((Math.sin(i * 23.9) * 0.5 + 0.5) * 30),
+        s,
+        puffs: [
+          { x: 0, y: 0, z: 0, k: 1 },
+          { x: 0.72, y: 0.1, z: 0.12, k: 0.72 },
+          { x: -0.66, y: 0.06, z: -0.08, k: 0.78 },
+          { x: 0.24, y: 0.24, z: -0.3, k: 0.62 },
+          { x: -0.28, y: 0.18, z: 0.34, k: 0.66 },
+        ],
+      }
+    })
+  }, [])
+  const dayCol = useMemo(() => new THREE.Color('#ffffff'), [])
+  const nightCol = useMemo(() => new THREE.Color('#333f63'), [])
+  const warmCol = useMemo(() => new THREE.Color('#ffb98a'), [])
+  const rainCol = useMemo(() => new THREE.Color('#5a6673'), [])
+  const tmp = useMemo(() => new THREE.Color(), [])
+
+  useFrame((_, dt) => {
+    if (group.current) group.current.rotation.y += dt * 0.0045
+    const gs = useGame.getState()
+    const day = dayLight(gs.clock)
+    const h = hourOfDay(gs.clock)
+    tmp.copy(nightCol).lerp(dayCol, day)
+    const dawn = Math.max(0, 1 - Math.abs(h - 7) / 1.8)
+    const dusk = Math.max(0, 1 - Math.abs(h - 18.4) / 1.6)
+    tmp.lerp(warmCol, Math.max(dawn, dusk) * 0.65)
+    if (gs.weather === 'rain') tmp.lerp(rainCol, 0.7)
+    mat.color.copy(tmp)
+    mat.emissive.copy(tmp)
+    mat.opacity = gs.weather === 'rain' ? 0.95 : 0.45 + day * 0.45
+  })
+
+  return (
+    <group ref={group}>
+      {clouds.map((c, i) => (
+        <group key={i} position={[c.x, c.y, c.z]}>
+          {c.puffs.map((p, j) => (
+            <mesh key={j} position={[p.x * c.s, p.y * c.s, p.z * c.s]} scale={[c.s * p.k, c.s * p.k * 0.42, c.s * p.k * 0.72]}>
+              <sphereGeometry args={[1, 14, 10]} />
+              <primitive object={mat} attach="material" />
+            </mesh>
+          ))}
+        </group>
+      ))}
+    </group>
+  )
+}
+
+const CONSTELLATIONS: { pts: [number, number][]; lines: [number, number][] }[] = [
+  {
+    pts: [[335, 30], [343, 36], [351, 33], [359, 39], [7, 35], [4, 25], [357, 24], [350, 27]],
+    lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 2], [6, 7], [7, 2]],
+  },
+  {
+    pts: [[205, 26], [213, 34], [221, 30], [229, 37], [237, 32], [244, 24]],
+    lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [2, 5]],
+  },
+  {
+    pts: [[272, 16], [280, 24], [287, 20], [295, 27], [303, 22], [310, 15]],
+    lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [1, 5]],
+  },
+]
+
+function Constellations() {
+  const lineMat = useRef<THREE.LineBasicMaterial>(null)
+  const ptMat = useRef<THREE.PointsMaterial>(null)
+  const { starPos, linePos } = useMemo(() => {
+    const sph = (azD: number, elD: number, r = 435): [number, number, number] => {
+      const az = (azD * Math.PI) / 180
+      const el = (elD * Math.PI) / 180
+      return [Math.cos(el) * Math.sin(az) * r, Math.sin(el) * r, Math.cos(el) * Math.cos(az) * r]
+    }
+    const sp: number[] = []
+    const lp: number[] = []
+    for (const c of CONSTELLATIONS) {
+      const pts = c.pts.map(([az, el]) => sph(az, el))
+      for (const p of pts) sp.push(...p)
+      for (const [a, b] of c.lines) lp.push(...pts[a], ...pts[b])
+    }
+    return { starPos: new Float32Array(sp), linePos: new Float32Array(lp) }
+  }, [])
+
+  useFrame((state) => {
+    const gs = useGame.getState()
+    const nf = nightFactorOf(gs.clock) * (gs.weather === 'rain' ? 0.05 : 1)
+    const tw = 0.9 + Math.sin(state.clock.elapsedTime * 1.6) * 0.1
+    if (lineMat.current) lineMat.current.opacity = nf * 0.5 * tw
+    if (ptMat.current) ptMat.current.opacity = nf * tw
+  })
+
+  return (
+    <group>
+      <points>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[starPos, 3]} />
+        </bufferGeometry>
+        <pointsMaterial ref={ptMat} color="#eaf6ff" size={2.6} sizeAttenuation transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
+      </points>
+      <lineSegments>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[linePos, 3]} />
+        </bufferGeometry>
+        <lineBasicMaterial ref={lineMat} color="#7fd8ff" transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
+      </lineSegments>
+    </group>
+  )
+}
+
+function Comet({ period, offset, a, c, b }: { period: number; offset: number; a: [number, number, number]; c: [number, number, number]; b: [number, number, number] }) {
+  const group = useRef<THREE.Group>(null)
+  const tail = useRef<THREE.Mesh>(null)
+  const headMat = useRef<THREE.MeshBasicMaterial>(null)
+  const tailMat = useRef<THREE.MeshBasicMaterial>(null)
+  const glowMat = useRef<THREE.SpriteMaterial>(null)
+  const A = useMemo(() => new THREE.Vector3(...a), [a])
+  const C = useMemo(() => new THREE.Vector3(...c), [c])
+  const B = useMemo(() => new THREE.Vector3(...b), [b])
+  const pos = useMemo(() => new THREE.Vector3(), [])
+  const tan = useMemo(() => new THREE.Vector3(), [])
+  const up = useMemo(() => new THREE.Vector3(0, 1, 0), [])
+
+  useFrame((state) => {
+    const gs = useGame.getState()
+    const nf = nightFactorOf(gs.clock) * (gs.weather === 'rain' ? 0.05 : 1)
+    const cycle = ((state.clock.elapsedTime + offset) % period) / period
+    const active = cycle < 0.3 && nf > 0.04
+    if (group.current) group.current.visible = active
+    if (!active) return
+    const u = cycle / 0.3
+    // quadratic bezier A → C → B and its tangent
+    pos.copy(A).multiplyScalar((1 - u) * (1 - u)).addScaledVector(C, 2 * (1 - u) * u).addScaledVector(B, u * u)
+    tan.copy(C).sub(A).multiplyScalar(2 * (1 - u)).addScaledVector(new THREE.Vector3().subVectors(B, C), 2 * u)
+    const fade = Math.sin(u * Math.PI)
+    if (group.current) group.current.position.copy(pos)
+    if (tail.current) {
+      const dir = tan.clone().normalize()
+      tail.current.quaternion.setFromUnitVectors(up, dir)
+      tail.current.position.copy(dir.multiplyScalar(-52))
+      ;(tail.current.material as THREE.MeshBasicMaterial).opacity = fade * nf * 0.4
+    }
+    if (headMat.current) headMat.current.opacity = fade * nf
+    if (tailMat.current) tailMat.current.opacity = fade * nf * 0.4
+    if (glowMat.current) glowMat.current.opacity = fade * nf * 0.85
+  })
+
+  return (
+    <group ref={group} visible={false}>
+      <mesh ref={tail}>
+        <coneGeometry args={[7, 110, 12, 1, true]} />
+        <meshBasicMaterial ref={tailMat} color="#9feaff" transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} side={THREE.DoubleSide} blending={THREE.AdditiveBlending} />
+      </mesh>
+      <mesh>
+        <sphereGeometry args={[3.2, 12, 10]} />
+        <meshBasicMaterial ref={headMat} color="#eafcff" transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
+      </mesh>
+      <sprite scale={[30, 30, 1]}>
+        <spriteMaterial ref={glowMat} map={glowTexture()} color="#a8ecff" transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
+      </sprite>
+    </group>
+  )
+}
+
 function CitySky() {
   const { scene } = useThree()
-  const bg = useMemo(() => new THREE.Color('#050912'), [])
-  const fog = useMemo(() => new THREE.FogExp2('#050912', 0.0042), [])
+  const fog = useMemo(() => new THREE.FogExp2('#0a1226', 0.0042), [])
   const stars = useRef<THREE.Points>(null)
+  const brightStars = useRef<THREE.Points>(null)
+  const stops = useMemo(
+    () => SKY_STOPS.map(([h, top, hor]) => ({ h, top: new THREE.Color(top), hor: new THREE.Color(hor) })),
+    [],
+  )
+  const skyMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          top: { value: new THREE.Color('#02040c') },
+          horizon: { value: new THREE.Color('#0a1226') },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vPos;
+          void main() {
+            vPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 top;
+          uniform vec3 horizon;
+          varying vec3 vPos;
+          void main() {
+            float h = normalize(vPos).y;
+            float t = pow(max(h, 0.0), 0.55);
+            vec3 col = mix(horizon, top, t);
+            col = mix(horizon * 0.45, col, smoothstep(-0.18, 0.03, h));
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    [],
+  )
+  const tmpTop = useMemo(() => new THREE.Color(), [])
+  const tmpHor = useMemo(() => new THREE.Color(), [])
+  const rainGray = useMemo(() => new THREE.Color('#2b3644'), [])
 
-  const starPositions = useMemo(() => {
-    const arr = new Float32Array(700 * 3)
-    for (let i = 0; i < 700; i++) {
-      const r = 260 + Math.random() * 160
-      const theta = Math.random() * Math.PI * 2
-      const phi = Math.random() * Math.PI * 0.46
-      arr[i * 3] = Math.cos(theta) * Math.sin(phi) * r
-      arr[i * 3 + 1] = 40 + Math.cos(phi) * r
-      arr[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r
+  const starData = useMemo(() => {
+    const make = (count: number, rMin: number, rMax: number) => {
+      const arr = new Float32Array(count * 3)
+      const col = new Float32Array(count * 3)
+      const palette = [new THREE.Color('#ffffff'), new THREE.Color('#bcd8ff'), new THREE.Color('#ffe9c4'), new THREE.Color('#d6ccff')]
+      const c = new THREE.Color()
+      for (let i = 0; i < count; i++) {
+        const r = rMin + Math.random() * (rMax - rMin)
+        const theta = Math.random() * Math.PI * 2
+        const phi = Math.random() * Math.PI * 0.48
+        arr[i * 3] = Math.cos(theta) * Math.sin(phi) * r
+        arr[i * 3 + 1] = 30 + Math.cos(phi) * r
+        arr[i * 3 + 2] = Math.sin(theta) * Math.sin(phi) * r
+        c.copy(palette[i % palette.length]).multiplyScalar(0.7 + Math.random() * 0.3)
+        col[i * 3] = c.r
+        col[i * 3 + 1] = c.g
+        col[i * 3 + 2] = c.b
+      }
+      return { arr, col }
     }
-    return arr
+    return {
+      dim: make(2600, 300, 440),
+      bright: make(340, 290, 420),
+    }
   }, [])
 
   useEffect(() => {
@@ -198,43 +543,61 @@ function CitySky() {
     }
   }, [scene, fog])
 
-  useFrame(() => {
+  useFrame((state) => {
     const gs = useGame.getState()
-    const day = dayLight(gs.clock)
-    const night = 1 - day
+    const h = hourOfDay(gs.clock)
     const rain = gs.weather === 'rain'
-    const dusk = Math.max(0, 1 - Math.abs(day - 0.35) / 0.35)
-    const c = bg
-    c.set('#050912')
-    c.lerp(new THREE.Color('#0d1730'), night)
-    c.lerp(new THREE.Color('#7fb8d8'), day * 0.72)
-    c.lerp(new THREE.Color('#5b2a5e'), dusk * 0.32)
-    if (rain) c.lerp(new THREE.Color('#1a2430'), 0.45)
-    scene.background = c
+    // interpolate gradient stops
+    let i = 0
+    while (i < stops.length - 2 && h > stops[i + 1].h) i++
+    const s0 = stops[i]
+    const s1 = stops[i + 1]
+    const f = Math.max(0, Math.min(1, (h - s0.h) / Math.max(0.001, s1.h - s0.h)))
+    tmpTop.copy(s0.top).lerp(s1.top, f)
+    tmpHor.copy(s0.hor).lerp(s1.hor, f)
+    if (rain) {
+      tmpTop.lerp(rainGray, 0.6)
+      tmpHor.lerp(rainGray, 0.45)
+    }
+    ;(skyMat.uniforms.top.value as THREE.Color).copy(tmpTop)
+    ;(skyMat.uniforms.horizon.value as THREE.Color).copy(tmpHor)
+    scene.background = tmpHor
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.copy(c)
-      scene.fog.density = rain ? 0.009 : 0.0042
+      // Desaturate the fog colour so sunsets tint the air, not dye the whole city
+      scene.fog.color.copy(tmpHor).lerp(new THREE.Color('#7d8aa0'), rain ? 0.25 : 0.45).lerp(tmpTop, 0.2)
+      scene.fog.density = rain ? 0.009 : 0.0034
     }
-    if (stars.current) {
-      ;(stars.current.material as THREE.PointsMaterial).opacity = night * (rain ? 0.1 : 0.85)
-    }
+    const nf = nightFactorOf(gs.clock) * (rain ? 0.06 : 1)
+    const tw = 0.9 + Math.sin(state.clock.elapsedTime * 1.7) * 0.1
+    if (stars.current) (stars.current.material as THREE.PointsMaterial).opacity = nf * 0.95 * tw
+    if (brightStars.current) (brightStars.current.material as THREE.PointsMaterial).opacity = nf * tw
   })
 
   return (
-    <points ref={stars}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[starPositions, 3]} />
-      </bufferGeometry>
-      <pointsMaterial
-        color="#cfeaff"
-        size={0.55}
-        sizeAttenuation
-        transparent
-        opacity={0.6}
-        depthWrite={false}
-        toneMapped={false}
-      />
-    </points>
+    <group>
+      <mesh material={skyMat} renderOrder={-10} frustumCulled={false}>
+        <sphereGeometry args={[470, 24, 16]} />
+      </mesh>
+      <points ref={stars}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[starData.dim.arr, 3]} />
+          <bufferAttribute attach="attributes-color" args={[starData.dim.col, 3]} />
+        </bufferGeometry>
+        <pointsMaterial size={0.85} vertexColors transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
+      </points>
+      <points ref={brightStars}>
+        <bufferGeometry>
+          <bufferAttribute attach="attributes-position" args={[starData.bright.arr, 3]} />
+          <bufferAttribute attach="attributes-color" args={[starData.bright.col, 3]} />
+        </bufferGeometry>
+        <pointsMaterial size={1.9} vertexColors transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
+      </points>
+      <Constellations />
+      <Comet period={27} offset={4} a={[-280, 150, -175]} c={[-40, 215, -110]} b={[285, 95, -60]} />
+      <Comet period={43} offset={19} a={[300, 165, -140]} c={[40, 230, -70]} b={[-275, 105, -30]} />
+      <SkyClouds />
+      <SunAndMoon />
+    </group>
   )
 }
 

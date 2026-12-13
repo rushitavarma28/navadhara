@@ -84,6 +84,10 @@ export interface BuildingDef {
   /** extra floors added per upgrade tier */
   tierNames?: [string, string, string]
   animatedBillboard?: boolean
+  /** When true the avatar can walk over this tile (e.g. lawn grass). */
+  walkable?: boolean
+  /** How high the walkable surface sits (world units the avatar is lifted). */
+  walkTop?: number
 }
 
 export interface PlacedBuilding {
