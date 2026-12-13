@@ -46,7 +46,7 @@ export function TitleScreen() {
           </p>
           <div className="title-stats">
             <div><b>30×30</b><span>buildable grid</span></div>
-            <div><b>27</b><span>building types</span></div>
+            <div><b>32</b><span>building types</span></div>
             <div><b>5</b><span>city stages</span></div>
           </div>
         </div>

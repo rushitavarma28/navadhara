@@ -38,6 +38,11 @@ export type BuildingVariant =
   | 'stadium'
   | 'culture'
   | 'gaming'
+  | 'grass'
+  | 'tree'
+  | 'palm'
+  | 'flowerbed'
+  | 'trafficlight'
 
 export interface BuildingStats {
   income?: number

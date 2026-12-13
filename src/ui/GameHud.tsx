@@ -78,6 +78,9 @@ function TopBar() {
 
   const fest = festival ? FESTIVAL_MAP[festival.id] : null
   const night = isNight(clock)
+  const hour = clock.totalHours % 24
+  const period = hour < 5 ? 'Night' : hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : hour < 19 ? 'Evening' : 'Night'
+  const dayProgress = hour >= 6 && hour <= 18 ? Math.sin(((hour - 6) / 12) * Math.PI) : 0
 
   return (
     <header className="topbar glass">
@@ -137,10 +140,14 @@ function TopBar() {
               <Icon name={night ? 'star' : 'weather'} size={13} />
               {formatClock(clock)}
               <span className="clock-day">DAY {dayOf(clock)}</span>
+              <span className={`clock-period period-${period.toLowerCase()}`}>{period}</span>
             </div>
             <div className="clock-sub">
               {WEATHER_LABEL[weather]}
               {fest ? ` · ${fest.name}` : ''}
+            </div>
+            <div className="clock-daybar" title="Daylight progress (06:00–18:00)">
+              <span style={{ width: `${dayProgress * 100}%` }} />
             </div>
           </div>
         </div>

@@ -3371,3 +3371,34 @@ input[type='range']::-moz-range-thumb {
   .avatar-preview { height: 300px; }
   .avatar-controls { overflow: visible; padding-right: 0; }
 }
+
+/* ── clock period chip + daylight progress ── */
+.clock-period {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  line-height: 1.4;
+}
+.clock-period.period-morning { color: #ffd27a; background: rgba(255, 210, 122, 0.12); }
+.clock-period.period-afternoon { color: #7dffb0; background: rgba(125, 255, 176, 0.1); }
+.clock-period.period-evening { color: #ff9a5c; background: rgba(255, 154, 92, 0.12); }
+.clock-period.period-night { color: #9db4ff; background: rgba(139, 155, 255, 0.12); }
+.clock-daybar {
+  height: 3px;
+  width: 132px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: rgba(140, 190, 240, 0.16);
+  overflow: hidden;
+}
+.clock-daybar > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ffb84d, #ffd27a 45%, #38d9ff);
+  transition: width 1s linear;
+}

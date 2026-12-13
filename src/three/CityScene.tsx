@@ -466,6 +466,11 @@ interface Ped {
   speed: number
   color: string
   scale: number
+  /** Which side of the road they keep to (+1 / -1). */
+  side: number
+  /** Current damped sidewalk offset (world units). */
+  ox: number
+  oz: number
 }
 
 function roadSet(buildings: PlacedBuilding[]) {
@@ -520,6 +525,9 @@ function Pedestrians({ buildings }: { buildings: PlacedBuilding[] }) {
         speed: 0.18 + Math.random() * 0.22,
         color: colors[i % colors.length],
         scale: 0.88 + Math.random() * 0.24,
+        side: Math.random() < 0.5 ? -1 : 1,
+        ox: 0,
+        oz: 0,
       })
     }
     peds.current = list
@@ -551,19 +559,27 @@ function Pedestrians({ buildings }: { buildings: PlacedBuilding[] }) {
       const az = (p.cz - GRID / 2 + 0.5) * CELL
       const bx = (p.tx - GRID / 2 + 0.5) * CELL
       const bz = (p.tz - GRID / 2 + 0.5) * CELL
-      const x = ax + (bx - ax) * p.t
-      const z = az + (bz - az) * p.t
+      // Walk on the sidewalk band (offset from road centre), damping the
+      // lateral offset so corners are rounded instead of teleporting sideways.
+      const alongZ = bz !== az
+      const targetOx = alongZ ? p.side * 1.45 : 0
+      const targetOz = alongZ ? 0 : p.side * 1.45
+      const k = 1 - Math.exp(-5 * dt)
+      p.ox += (targetOx - p.ox) * k
+      p.oz += (targetOz - p.oz) * k
+      const x = ax + (bx - ax) * p.t + p.ox
+      const z = az + (bz - az) * p.t + p.oz
       const yaw = Math.atan2(bx - ax, bz - az)
       const bob = Math.abs(Math.sin(p.t * Math.PI * 8)) * 0.06
 
-      dummy.position.set(x, (0.3 + bob) * p.scale, z)
+      dummy.position.set(x, (0.47 + bob) * p.scale, z)
       dummy.rotation.set(0, yaw, 0)
       dummy.scale.set(p.scale, p.scale, p.scale)
       dummy.updateMatrix()
       bodyRef.current.setMatrixAt(i, dummy.matrix)
       bodyRef.current.setColorAt(i, new THREE.Color(p.color))
 
-      dummy.position.set(x, (0.92 + bob) * p.scale, z)
+      dummy.position.set(x, (1.03 + bob) * p.scale, z)
       dummy.rotation.set(0, yaw, 0)
       dummy.scale.set(p.scale, p.scale, p.scale)
       dummy.updateMatrix()
@@ -710,6 +726,7 @@ function Traffic({ buildings }: { buildings: PlacedBuilding[] }) {
       route: i % routes.length,
       p: (i * 0.37) % 1,
       speed: 0.5 + ((i * 0.23) % 0.55),
+      dir: i % 2 === 0 ? 1 : -1,
       kind: (i % 3 === 0 ? 'auto' : 'car') as 'auto' | 'car',
       color: carColors[i % carColors.length],
       accent: palette[i % palette.length],
@@ -729,17 +746,21 @@ function Traffic({ buildings }: { buildings: PlacedBuilding[] }) {
       const v = vehicles[i]
       const r = routes[v.route]
       if (!r) continue
-      pos.current[i] = (pos.current[i] + dt * v.speed * 0.06) % 1
+      // Vehicles are modelled facing +Z; yaw so the nose (+Z) points along
+      // the direction of travel, and keep to the right-hand lane.
+      pos.current[i] = (((pos.current[i] + dt * v.speed * 0.06 * v.dir) % 1) + 1) % 1
       const f = r.from + (r.to - r.from) * pos.current[i]
-      const lane = r.lane
+      const lane = v.dir * 0.7
       const g = refs.current[i]
       if (!g) continue
       if (r.axis === 'x') {
+        // travelling along X: front (+Z local) must face ±X
         g.position.set((f - GRID / 2 + 0.5) * CELL, 0.06, (r.fixed - GRID / 2 + 0.5) * CELL + lane)
-        g.rotation.y = 0
+        g.rotation.y = v.dir > 0 ? Math.PI / 2 : -Math.PI / 2
       } else {
-        g.position.set((r.fixed - GRID / 2 + 0.5) * CELL + lane, 0.06, (f - GRID / 2 + 0.5) * CELL)
-        g.rotation.y = Math.PI / 2
+        // travelling along Z: front (+Z local) stays aligned with ±Z
+        g.position.set((r.fixed - GRID / 2 + 0.5) * CELL - lane, 0.06, (f - GRID / 2 + 0.5) * CELL)
+        g.rotation.y = v.dir > 0 ? 0 : Math.PI
       }
     }
   })

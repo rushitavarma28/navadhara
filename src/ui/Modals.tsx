@@ -712,7 +712,7 @@ function CreditsModal() {
         <div><b>State</b><span>Zustand · LocalStorage persistence</span></div>
         <div><b>Art</b><span>Procedural geometry, canvas signage & Devanagari type</span></div>
         <div><b>Audio</b><span>Original Web Audio synthesis — pads, plucks, bells, rain</span></div>
-        <div><b>World</b><span>30×30 district grid · 27 building types · 5 stages</span></div>
+        <div><b>World</b><span>30×30 district grid · 32 building types · 5 stages</span></div>
         <div><b>Setting</b><span>India, 2099 · monsoon, neon and civic optimism</span></div>
       </div>
       <p className="credits-note">

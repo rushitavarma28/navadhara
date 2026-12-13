@@ -50,13 +50,23 @@ const dashMaterial = new THREE.MeshBasicMaterial({
   depthWrite: false,
 })
 
+const pavementMaterial = new THREE.MeshStandardMaterial({
+  color: '#7286a0',
+  roughness: 0.85,
+  metalness: 0.15,
+  emissive: '#16283e',
+  emissiveIntensity: 0.55,
+  envMapIntensity: 0.6,
+})
+
 export function Roads({ buildings }: { buildings: PlacedBuilding[] }) {
-  const { asphalt, curbs, dashes } = useMemo(() => {
+  const { asphalt, curbs, dashes, pavement } = useMemo(() => {
     const roadMap = new Map<string, PlacedBuilding>()
     for (const b of buildings) if (b.typeId === 'road') roadMap.set(`${b.x},${b.z}`, b)
     const asphaltGeos: THREE.BufferGeometry[] = []
     const curbGeos: THREE.BufferGeometry[] = []
     const dashGeos: THREE.BufferGeometry[] = []
+    const pavementGeos: THREE.BufferGeometry[] = []
     const has = (x: number, z: number) => roadMap.has(`${x},${z}`)
 
     for (const road of roadMap.values()) {
@@ -72,6 +82,13 @@ export function Roads({ buildings }: { buildings: PlacedBuilding[] }) {
       if (!s) addPlane(curbGeos, c.x, c.z + CELL / 2 - 0.07, CELL, 0.1, 0.055)
       if (!e) addPlane(curbGeos, c.x + CELL / 2 - 0.07, c.z, 0.1, CELL, 0.055)
       if (!w) addPlane(curbGeos, c.x - CELL / 2 + 0.07, c.z, 0.1, CELL, 0.055)
+
+      // raised sidewalks along block-facing edges — citizens walk here, not on the asphalt
+      const SW = 1.15 // sidewalk width
+      if (!n) addPlane(pavementGeos, c.x, c.z - CELL / 2 + SW / 2, CELL, SW, 0.065)
+      if (!s) addPlane(pavementGeos, c.x, c.z + CELL / 2 - SW / 2, CELL, SW, 0.065)
+      if (!e) addPlane(pavementGeos, c.x + CELL / 2 - SW / 2, c.z, SW, CELL, 0.068)
+      if (!w) addPlane(pavementGeos, c.x - CELL / 2 + SW / 2, c.z, SW, CELL, 0.068)
 
       // dashed centre lines toward connected neighbours
       const dash = CELL * 0.17
@@ -106,12 +123,14 @@ export function Roads({ buildings }: { buildings: PlacedBuilding[] }) {
       asphalt: asphaltGeos.length ? mergeGeometries(asphaltGeos) : null,
       curbs: curbGeos.length ? mergeGeometries(curbGeos) : null,
       dashes: dashGeos.length ? mergeGeometries(dashGeos) : null,
+      pavement: pavementGeos.length ? mergeGeometries(pavementGeos) : null,
     }
   }, [buildings])
 
   return (
     <group>
       {asphalt && <mesh geometry={asphalt} material={asphaltMaterial} receiveShadow />}
+      {pavement && <mesh geometry={pavement} material={pavementMaterial} receiveShadow />}
       {curbs && <mesh geometry={curbs} material={curbMaterial} />}
       {dashes && <mesh geometry={dashes} material={dashMaterial} />}
     </group>
