@@ -140,12 +140,17 @@ export function matConcrete(color: string, rough = 0.75) {
 }
 
 export function updateCityLighting(night: number) {
-  const facadeIntensity = 0.22 + night * 1.05
+  // Building lights follow the sun: fully off once the sun has risen,
+  // switching back on as the sun sets (ramping through sunset, full once dark).
+  const on = Math.max(0, Math.min(1, (night - 0.35) / 0.45))
+  const facadeIntensity = 0.02 + on * 1.3
   facadeMaterials.forEach((m) => {
     m.emissiveIntensity = facadeIntensity
+    // Slightly darker diffuse by day so panes read as unlit glass, not lamps.
+    m.color.setScalar(0.74 + on * 0.26)
   })
   signMaterials.forEach((m) => {
-    m.color.setScalar(0.82 + night * 0.18)
+    m.color.setScalar(0.55 + on * 0.45)
   })
 }
 

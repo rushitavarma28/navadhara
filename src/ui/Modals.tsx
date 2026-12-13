@@ -376,6 +376,7 @@ function HelpModal() {
           <h3>Controls</h3>
           <div className="control-grid">
             <kbd>Mouse drag</kbd><span>Orbit the camera in Plan mode</span>
+            <kbd>Drag up (Walk)</kbd><span>Look up at the sky — sun, clouds, birds by day; stars, constellations and comets by night</span>
             <kbd>Right drag</kbd><span>Pan across the city</span>
             <kbd>Scroll</kbd><span>Zoom in / out</span>
             <kbd>W A S D</kbd><span>Walk as {avatarName} in Walk mode</span>

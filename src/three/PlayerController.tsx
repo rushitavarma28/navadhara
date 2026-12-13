@@ -155,7 +155,8 @@ export function PlayerController() {
       const dy = e.clientY - lastPointer.current.y
       lastPointer.current = { x: e.clientX, y: e.clientY }
       yaw.current -= dx * 0.006
-      pitch.current = Math.max(0.08, Math.min(1.15, pitch.current + dy * 0.004))
+      // Positive pitch = camera above looking down; negative = low camera looking up at the sky.
+      pitch.current = Math.max(-1.25, Math.min(1.15, pitch.current + dy * 0.004))
     }
     const up = () => {
       dragging.current = false
@@ -288,8 +289,10 @@ export function PlayerController() {
       } else {
         camera.position.lerp(desiredCam, 1 - Math.exp(-dtc * 10))
       }
-      camera.lookAt(origin.x, origin.y + 0.1, origin.z)
       if (camera.position.y < 0.35) camera.position.y = 0.35
+      // Looking up: raise the look target past the avatar so the view tilts into the sky.
+      const lookY = origin.y + 0.1 + Math.max(0, -pitch.current) * 7
+      camera.lookAt(origin.x, lookY, origin.z)
     }
 
     // persist avatar position

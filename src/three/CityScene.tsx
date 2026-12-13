@@ -72,6 +72,7 @@ export function CityScene() {
       <Pedestrians buildings={buildings} />
       <Traffic buildings={buildings} />
       <Drones />
+      <Birds />
       <FestivalLayer />
       <RainLayer />
       <CityLights />
@@ -231,7 +232,7 @@ function SunAndMoon() {
       sun.current.visible = vis
       if (vis) {
         const x = Math.cos(sp * Math.PI) * 420
-        const y = Math.max(6, elev * 185)
+        const y = Math.max(6, elev * 300)
         sun.current.position.set(x, y, -190)
         tmp.copy(warm).lerp(noon, Math.min(1, elev * 1.6))
         if (sunMat.current) sunMat.current.color.copy(tmp)
@@ -248,7 +249,7 @@ function SunAndMoon() {
       const elev = Math.sin(mp * Math.PI)
       moon.current.visible = mp >= 0 && mp <= 1 && nf > 0.04
       if (moon.current.visible) {
-        moon.current.position.set(-Math.cos(mp * Math.PI) * 410, Math.max(10, elev * 210), -170)
+        moon.current.position.set(-Math.cos(mp * Math.PI) * 410, Math.max(10, elev * 300), -170)
       }
       if (moonGlow.current) moonGlow.current.opacity = nf * 0.4
     }
@@ -280,6 +281,7 @@ function SunAndMoon() {
 
 function SkyClouds() {
   const group = useRef<THREE.Group>(null)
+  const overhead = useRef<THREE.Group>(null)
   const mat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -315,14 +317,32 @@ function SkyClouds() {
       }
     })
   }, [])
+  const overheadClouds = useMemo(
+    () =>
+      Array.from({ length: 6 }, (_, i) => ({
+        x: -240 + i * 95 + Math.sin(i * 41.3) * 30,
+        z: Math.sin(i * 71.7) * 190,
+        y: 88 + ((Math.sin(i * 13.1) * 0.5 + 0.5) * 36),
+        s: 24 + ((Math.sin(i * 29.3) * 0.5 + 0.5) * 16),
+        puffs: [
+          { x: 0, y: 0, z: 0, k: 1 },
+          { x: 0.72, y: 0.1, z: 0.12, k: 0.72 },
+          { x: -0.66, y: 0.06, z: -0.08, k: 0.78 },
+          { x: 0.24, y: 0.24, z: -0.3, k: 0.62 },
+        ],
+      })),
+    [],
+  )
   const dayCol = useMemo(() => new THREE.Color('#ffffff'), [])
   const nightCol = useMemo(() => new THREE.Color('#333f63'), [])
   const warmCol = useMemo(() => new THREE.Color('#ffb98a'), [])
   const rainCol = useMemo(() => new THREE.Color('#5a6673'), [])
   const tmp = useMemo(() => new THREE.Color(), [])
 
-  useFrame((_, dt) => {
+  useFrame((state, dt) => {
     if (group.current) group.current.rotation.y += dt * 0.0045
+    // Overhead deck drifts straight across the zenith for sky-gazing from below.
+    if (overhead.current) overhead.current.position.x = ((state.clock.elapsedTime * 1.7) % 580) - 290
     const gs = useGame.getState()
     const day = dayLight(gs.clock)
     const h = hourOfDay(gs.clock)
@@ -348,6 +368,19 @@ function SkyClouds() {
           ))}
         </group>
       ))}
+      {/* overhead deck for looking straight up */}
+      <group ref={overhead}>
+        {overheadClouds.map((c, i) => (
+          <group key={i} position={[c.x, c.y, c.z]}>
+            {c.puffs.map((p, j) => (
+              <mesh key={j} position={[p.x * c.s, p.y * c.s, p.z * c.s]} scale={[c.s * p.k, c.s * p.k * 0.4, c.s * p.k * 0.72]}>
+                <sphereGeometry args={[1, 14, 10]} />
+                <primitive object={mat} attach="material" />
+              </mesh>
+            ))}
+          </group>
+        ))}
+      </group>
     </group>
   )
 }
@@ -1149,6 +1182,90 @@ function Traffic({ buildings }: { buildings: PlacedBuilding[] }) {
 }
 
 /* ──────────────────────────────────── drones ───────────────────────────────── */
+
+function Birds() {
+  const groups = useRef<(THREE.Group | null)[]>([])
+  const wingsL = useRef<(THREE.Group | null)[]>([])
+  const wingsR = useRef<(THREE.Group | null)[]>([])
+  const mat = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: '#16202e', transparent: true, opacity: 0.9, fog: false }),
+    [],
+  )
+  const birds = useMemo(
+    () =>
+      Array.from({ length: 14 }, (_, i) => ({
+        r: 30 + ((Math.sin(i * 37.7) * 0.5 + 0.5) * 55),
+        h: 24 + ((Math.sin(i * 61.3) * 0.5 + 0.5) * 22),
+        speed: 0.035 + ((Math.sin(i * 17.9) * 0.5 + 0.5) * 0.045),
+        phase: (i / 14) * Math.PI * 2 + Math.sin(i * 7.3) * 0.4,
+        flap: 7 + (i % 4) * 1.3,
+        s: 0.8 + ((Math.sin(i * 47.1) * 0.5 + 0.5) * 0.5),
+      })),
+    [],
+  )
+
+  useFrame((state) => {
+    const gs = useGame.getState()
+    const nf = nightFactorOf(gs.clock)
+    const t = state.clock.elapsedTime
+    mat.opacity = 0.92 * (1 - nf * 0.85) * (gs.weather === 'rain' ? 0.35 : 1)
+    birds.forEach((b, i) => {
+      const g = groups.current[i]
+      if (!g) return
+      const a = b.phase + t * b.speed
+      const x = Math.cos(a) * b.r
+      const z = Math.sin(a) * b.r
+      const y = b.h + Math.sin(t * 0.7 + i * 1.7) * 1.6
+      g.position.set(x, y, z)
+      // heading tangent to the circle (counter-clockwise)
+      g.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a))
+      const flap = 0.15 + Math.sin(t * b.flap + i * 2.1) * 0.62
+      if (wingsL.current[i]) wingsL.current[i]!.rotation.z = flap
+      if (wingsR.current[i]) wingsR.current[i]!.rotation.z = -flap
+    })
+  })
+
+  return (
+    <group>
+      {birds.map((b, i) => (
+        <group
+          key={i}
+          ref={(el) => {
+            groups.current[i] = el
+          }}
+          scale={b.s}
+        >
+          <mesh scale={[0.09, 0.09, 0.3]}>
+            <sphereGeometry args={[1, 8, 6]} />
+            <primitive object={mat} attach="material" />
+          </mesh>
+          <group
+            ref={(el) => {
+              wingsL.current[i] = el
+            }}
+            position={[0.05, 0.05, 0]}
+          >
+            <mesh position={[0.55, 0, 0]} scale={[1.05, 0.05, 0.3]}>
+              <sphereGeometry args={[1, 8, 6]} />
+              <primitive object={mat} attach="material" />
+            </mesh>
+          </group>
+          <group
+            ref={(el) => {
+              wingsR.current[i] = el
+            }}
+            position={[-0.05, 0.05, 0]}
+          >
+            <mesh position={[-0.55, 0, 0]} scale={[1.05, 0.05, 0.3]}>
+              <sphereGeometry args={[1, 8, 6]} />
+              <primitive object={mat} attach="material" />
+            </mesh>
+          </group>
+        </group>
+      ))}
+    </group>
+  )
+}
 
 function Drones() {
   const ref = useRef<THREE.InstancedMesh>(null)
