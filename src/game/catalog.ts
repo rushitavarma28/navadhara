@@ -432,7 +432,7 @@ export const BUILDINGS: Record<string, BuildingDef> = {
     category: 'public',
     variant: 'grass',
     footprint: [1, 1],
-    costCredits: 40,
+    costCredits: 2,
     costMaterials: 2,
     stage: 1,
     sign: 'घास',
