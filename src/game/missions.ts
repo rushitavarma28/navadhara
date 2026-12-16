@@ -53,6 +53,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 's1-pop',
     stage: 1,
+    kind: 'population',
     title: 'The First Mohalla',
     hindi: 'पहला मोहल्ला',
     desc: 'Grow your population to 100 citizens.',
@@ -121,6 +122,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 's2-pop',
     stage: 2,
+    kind: 'population',
     title: 'The Growing City',
     hindi: 'बढ़ता शहर',
     desc: 'Reach a population of 300 citizens.',
@@ -255,6 +257,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 's3-pop',
     stage: 3,
+    kind: 'population',
     title: 'Neon Neighbourhoods',
     hindi: 'नियॉन मोहल्ले',
     desc: 'Grow the population to 700 citizens.',
@@ -356,6 +359,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 's4-pop',
     stage: 4,
+    kind: 'population',
     title: 'Smart Metropolis',
     hindi: 'स्मार्ट महानगर',
     desc: 'Reach a population of 1,300 citizens.',
@@ -435,6 +439,7 @@ export const MISSIONS: MissionDef[] = [
   {
     id: 's5-pop',
     stage: 5,
+    kind: 'population',
     title: 'The Megacity',
     hindi: 'महानगर',
     desc: 'Reach a population of 2,200 citizens.',
@@ -496,4 +501,53 @@ export function missionsForStage(stage: number) {
 export function missionProgress(m: MissionDef, ctx: MissionContext) {
   const current = Math.min(m.target, m.metric(ctx))
   return { current: Math.max(0, current), target: m.target, ratio: Math.min(1, current / m.target) }
+}
+
+/* ─────────────── population HUD synchronisation ───────────────
+   Three distinct values, never conflated:
+   - current population (actual residents)
+   - housing capacity (derived.popCap, from residential buildings)
+   - the active population mission's target (this stage, incomplete)
+   The top HUD shows population against the mission target while one
+   is active, and against true capacity otherwise. */
+
+export function activePopulationMission(stage: number, completedMissions: string[]): MissionDef | null {
+  return (
+    missionsForStage(stage).find((m) => m.kind === 'population' && !completedMissions.includes(m.id)) ?? null
+  )
+}
+
+export interface PopulationHudState {
+  current: number
+  /** denominator shown in the HUD: mission target in mission mode, else capacity */
+  denominator: number
+  target: number | null
+  capacity: number
+  mode: 'mission' | 'capacity'
+  /** true when housing cannot yet hold the mission target population */
+  capacityShort: boolean
+  /** homes still needed (capacity terms) before the target is reachable */
+  capacityGap: number
+  ratio: number
+}
+
+export function populationHudState(args: {
+  population: number
+  popCap: number
+  stage: number
+  completedMissions: string[]
+}): PopulationHudState {
+  const mission = activePopulationMission(args.stage, args.completedMissions)
+  const target = mission ? mission.target : null
+  const denominator = target ?? args.popCap
+  return {
+    current: Math.floor(args.population),
+    denominator,
+    target,
+    capacity: args.popCap,
+    mode: target !== null ? 'mission' : 'capacity',
+    capacityShort: target !== null && args.popCap < target,
+    capacityGap: target !== null ? Math.max(0, target - args.popCap) : 0,
+    ratio: denominator > 0 ? Math.min(1, args.population / denominator) : 0,
+  }
 }

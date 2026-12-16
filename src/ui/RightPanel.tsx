@@ -146,6 +146,12 @@ function MissionsTab() {
               </div>
             </div>
             <p className="mission-desc">{m.desc}</p>
+            {m.kind === 'population' && !isDone && ctx.derived.popCap < m.target && (
+              <div className="mission-hint">
+                <Icon name="alerts" size={12} /> Housing capacity is {formatNum(ctx.derived.popCap)} — this goal needs {formatNum(m.target)}.
+                Build or upgrade residential buildings (each Aavaas +30, Sky Residences +120) to raise capacity.
+              </div>
+            )}
             <div className="mission-bar"><span style={{ width: `${p.ratio * 100}%` }} /></div>
             <div className="mission-bottom">
               <span className="mission-count">

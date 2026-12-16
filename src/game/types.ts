@@ -374,6 +374,8 @@ export interface MissionDef {
   reward: { credits?: number; materials?: number; tech?: number }
   /** planner XP awarded on completion (defaults to a value derived from rewards) */
   xp?: number
+  /** marks population-milestone missions so the HUD can sync to their target */
+  kind?: 'population'
 }
 
 export interface MissionContext {

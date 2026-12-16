@@ -7,7 +7,7 @@ import { getBuildingDef, footprintOf } from '../game/catalog'
 import { FESTIVAL_MAP } from '../game/festivals'
 import { GRID } from '../game/constants'
 import { TUTORIAL_STEPS, type TutorialActionId, type TutorialContext } from '../game/tutorial'
-import { missionsForStage, missionProgress } from '../game/missions'
+import { missionsForStage, missionProgress, populationHudState } from '../game/missions'
 import { levelProgress } from '../game/progression'
 import { activeIssues, criticalIssueCount } from '../game/issues'
 import { citizenMood, moodLabel } from '../game/npc'
@@ -78,6 +78,7 @@ function TopBar() {
   const resources = useGame((s) => s.resources)
   const population = useGame((s) => s.population)
   const stage = useGame((s) => s.stage)
+  const completedMissions = useGame((s) => s.completedMissions)
   const clock = useGame((s) => s.clock)
   const weather = useGame((s) => s.weather)
   const festival = useGame((s) => s.festival)
@@ -85,6 +86,12 @@ function TopBar() {
   const togglePause = useGame((s) => s.togglePause)
 
   const fest = festival ? FESTIVAL_MAP[festival.id] : null
+  const popHud = populationHudState({
+    population,
+    popCap: derived.popCap,
+    stage,
+    completedMissions,
+  })
   const night = isNight(clock)
   const hour = clock.totalHours % 24
   const period = hour < 5 ? 'Night' : hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : hour < 19 ? 'Evening' : 'Night'
@@ -106,9 +113,21 @@ function TopBar() {
         <Res icon="tech" label="Tech" value={compact(resources.tech)} tone="violet" />
         <Res
           icon="people"
-          label="Citizens"
-          value={`${compact(population)} / ${compact(derived.popCap)}`}
-          tone="pink"
+          label={
+            popHud.capacityShort
+              ? 'Citizens · +housing'
+              : popHud.mode === 'mission'
+                ? 'Citizens → goal'
+                : 'Citizens'
+          }
+          value={`${compact(popHud.current)} / ${compact(popHud.denominator)}`}
+          tone={popHud.capacityShort ? 'gold' : 'pink'}
+          bar={popHud.ratio}
+          title={
+            popHud.mode === 'mission'
+              ? `Population goal ${popHud.target} · housing capacity ${derived.popCap}${popHud.capacityShort ? ` — build ${popHud.capacityGap} more capacity` : ''}`
+              : `Housing capacity ${derived.popCap}`
+          }
         />
         <Res
           icon="happy"
@@ -189,15 +208,17 @@ function Res({
   value,
   tone,
   bar,
+  title,
 }: {
   icon: IconName
   label: string
   value: string
   tone: string
   bar?: number
+  title?: string
 }) {
   return (
-    <div className={`res tone-${tone}`}>
+    <div className={`res tone-${tone}`} title={title}>
       <Icon name={icon} size={15} />
       <div className="res-body">
         <span className="res-value">{value}</span>
