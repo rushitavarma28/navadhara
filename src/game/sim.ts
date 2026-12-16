@@ -15,6 +15,7 @@ import type {
 } from './types'
 import { researchEffects } from './research'
 import { citizensForPopulation, ensureCitizens } from './npc'
+import { FESTIVAL_MAP, festivalDuration } from './festivals'
 
 export const DEFAULT_AVATAR: GameSave['avatar'] = {
   name: 'Aarohi',
@@ -296,6 +297,7 @@ export function createNewSave(): GameSave {
     eventCooldowns: {},
     seenTips: [],
     founderFestivalTriggered: false,
+    calendarTriggered: {},
     citizens: ensureCitizens([], citizensForPopulation(12), createdAt, seedBuildings),
     citizenRequests: [],
     avatar: { ...DEFAULT_AVATAR, accessories: { ...DEFAULT_AVATAR.accessories } },
@@ -379,8 +381,11 @@ export function computeDerived(
     happySum += (s.happiness ?? 0) + (s.happiness && b.tier > 1 ? b.tier - 1 : 0)
   }
 
+  const festivalDef = festival ? FESTIVAL_MAP[festival.id] : undefined
   const festivalActive =
-    !!festival && clock.totalHours < festival.endsAtHours && clock.totalHours >= festival.endsAtHours - 4
+    !!festival &&
+    clock.totalHours < festival.endsAtHours &&
+    clock.totalHours >= festival.endsAtHours - festivalDuration(festival.id) - 0.01
 
   energyGen *= 1 + fx.energyBoost
   waterGen *= 1 + fx.waterBoost
@@ -395,7 +400,10 @@ export function computeDerived(
   const workforce = population * 0.62
   const employmentRate = workforce > 0.5 ? Math.min(1, jobs / workforce) : 1
 
-  const incomeGross = income * (1 + fx.incomeBoost) * (festivalActive ? 1.1 : 1) + population * 0.35
+  /* festival commerce: bazaars, stalls and tourism lift income by the
+     celebration's own commercial draw (plus the baseline +10%) */
+  const incomeGross =
+    income * (1 + fx.incomeBoost) * (festivalActive ? 1.1 + (festivalDef?.commerceBoost ?? 0) : 1) + population * 0.35
   const expenses = upkeep + 8
   const netIncome = incomeGross - expenses
 
@@ -498,9 +506,11 @@ export function computeDerived(
     fx.happinessBoost +
     (researchEffects(researched).techBoost > 0 ? 4 : 0) +
     (snackActive ? 4 : 0) +
-    (festivalActive ? 10 : 0) -
+    (festivalActive ? (festivalDef?.happinessBonus ?? 10) : 0) -
     pollutionPenalty -
-    connectivityPenalty
+    connectivityPenalty -
+    /* pedestrianised festival centres breathe easier in traffic */
+    (festivalActive ? -congestionPenalty * (festivalDef?.trafficCalm ?? 0) * 0.5 : 0)
   happiness = Math.max(3, Math.min(100, happiness))
 
   return {

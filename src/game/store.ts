@@ -38,6 +38,7 @@ import {
   type RequestDef,
 } from './npc'
 import { detectTopics, fetchAiReply, generateReply, type DialogueCityCtx } from './dialogue'
+import { festivalsOn, formatCalendarDate, gameDate } from './calendar'
 import { audio } from './audio'
 import {
   DEFAULT_SETTINGS,
@@ -114,6 +115,7 @@ interface GameSlice {
   eventCooldowns: Record<string, number>
   seenTips: string[]
   founderFestivalTriggered: boolean
+  calendarTriggered: Record<string, boolean>
   citizens: CitizenProfile[]
   citizenRequests: CitizenRequest[]
   victoryShown: boolean
@@ -254,6 +256,7 @@ function snapshotOf(s: GameSlice): GameSave {
     eventCooldowns: s.eventCooldowns,
     seenTips: s.seenTips,
     founderFestivalTriggered: s.founderFestivalTriggered,
+    calendarTriggered: s.calendarTriggered ?? {},
     citizens: s.citizens,
     citizenRequests: s.citizenRequests,
     avatar: s.avatar,
@@ -548,6 +551,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
     if (newMilestones.length) timeline = [...timeline, ...newMilestones].slice(-160)
 
     /* ── citizens grow with the population; accepted requests resolve from real state ── */
+    let calendarTriggered = merged.calendarTriggered ?? {}
     let citizens = ensureCitizens(
       merged.citizens ?? [],
       citizensForPopulation(merged.population),
@@ -656,6 +660,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
       timeline: timeline.slice(-160),
       festival,
       founderFestivalTriggered,
+      calendarTriggered,
       citizens,
       citizenRequests,
     })
@@ -1250,6 +1255,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
         stage: s.stage,
         playerName: s.avatar.name,
         festivalName: s.festival ? FESTIVAL_MAP[s.festival.id]?.name : undefined,
+        festivalDesc: s.festival ? FESTIVAL_MAP[s.festival.id]?.desc : undefined,
         activeIssues: s.issues
           .filter((i) => i.status !== 'resolved')
           .slice(0, 6)
@@ -1420,6 +1426,29 @@ export const useGame = create<NavadharaStore>((set, get) => {
             },
           ])
       }
+      /* calendar observances: when the date arrives, the city celebrates on its own */
+      let calendarTriggered = { ...(s.calendarTriggered ?? {}) }
+      if (!festival) {
+        const today = gameDate(s.clock.totalHours)
+        for (const def of festivalsOn(s.clock.totalHours)) {
+          const key = `${def.id}-${today.year}`
+          if (calendarTriggered[key]) continue
+          calendarTriggered[key] = true
+          festival = { id: def.id, endsAtHours: s.clock.totalHours + festivalDuration(def.id), source: 'calendar' }
+          notifications = capNotifications([
+            ...notifications,
+            {
+              id: uid(),
+              kind: 'event',
+              title: `${def.name} · ${formatCalendarDate(today)}`,
+              body: `${def.subtitle}. Banners are up, stalls are open and the streets are filling — the city celebrates ${def.name}.`,
+              time: now,
+            },
+          ])
+          audio.play('festival')
+          break
+        }
+      }
       if (!festival && s.stage >= 2 && Math.random() < 0.014) {
         const pool = HOSTABLE_FESTIVALS.filter((f) => !f.unlockLevel || levelForXp(s.xp) >= f.unlockLevel)
         const f = pool[Math.floor(Math.random() * pool.length)]
@@ -1430,7 +1459,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
             id: uid(),
             kind: 'event',
             title: `${f.name} begins`,
-            body: `${f.subtitle}. The city is celebrating. +10 happiness.`,
+            body: `${f.subtitle}. The city is celebrating.`,
             time: now,
           },
         ])
@@ -1532,6 +1561,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
           notifications,
           alertCooldowns,
           xp: s.xp + xpBonus,
+          calendarTriggered,
           eventCooldowns,
           feedback: feedbackList,
           feedbackCooldowns,

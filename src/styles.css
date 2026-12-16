@@ -3654,6 +3654,26 @@ input[type='range']::-moz-range-thumb {
   .tutorial { max-height: 38vh; overflow-y: auto; }
 }
 
+/* ════════════════ festival calendar ════════════════ */
+
+.calendar-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.cal-row {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px;
+  border: 1px solid rgba(112, 205, 245, 0.16); border-radius: 11px;
+  background: rgba(9, 21, 34, 0.55);
+}
+.cal-row.today { border-color: rgba(255, 184, 77, 0.65); background: rgba(255, 170, 60, 0.1); }
+.cal-date {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 44px; flex: 0 0 auto; padding: 4px 0; border-radius: 8px;
+  background: rgba(56, 217, 255, 0.1); border: 1px solid rgba(56, 217, 255, 0.3);
+}
+.cal-date b { font-family: var(--font-en); font-size: 16px; line-height: 1; color: #eaf9ff; }
+.cal-date span { font-size: 8.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--cyan-soft); }
+.cal-body { flex: 1; min-width: 0; }
+.cal-body b { display: block; font-family: var(--font-hi); font-size: 13px; font-weight: 500; color: #f2fdff; }
+.cal-body span { font-size: 10px; color: var(--muted); }
+
 /* ════════════════ living citizens: conversation · profiles · requests ════════════════ */
 
 .mood-chip {

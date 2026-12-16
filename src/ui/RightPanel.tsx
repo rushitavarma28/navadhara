@@ -1,7 +1,8 @@
 import { useMemo, type CSSProperties } from 'react'
 import { useGame, type PanelTab } from '../game/store'
 import { missionsForStage, missionProgress } from '../game/missions'
-import { FESTIVAL_MAP, HOSTABLE_FESTIVALS, festivalDuration } from '../game/festivals'
+import { FESTIVAL_MAP, HOSTABLE_FESTIVALS, TRADITION_ORDER, festivalDuration } from '../game/festivals'
+import { festivalDateForYear, formatCalendarDate, gameDate, upcomingFestivals } from '../game/calendar'
 import { STAGES } from '../game/constants'
 import { UNLOCKS, levelForXp, levelProgress, unlockTitle } from '../game/progression'
 import { citizenMood, moodLabel } from '../game/npc'
@@ -252,6 +253,26 @@ function EventsTab() {
   const remaining = festival ? Math.max(0, festival.endsAtHours - clock.totalHours) : 0
   const activeRatio = festival ? remaining / festivalDuration(festival.id) : 0
   const founders = FESTIVAL_MAP['founders']
+  const upcoming = upcomingFestivals(clock.totalHours, 6)
+  const today = gameDate(clock.totalHours)
+
+  const hostBtn = (f: (typeof HOSTABLE_FESTIVALS)[number], small = false) => {
+    const levelLocked = !!f.unlockLevel && level < f.unlockLevel
+    const canAfford = resources.credits >= f.cost
+    const blocked = !!active || levelLocked
+    return (
+      <button
+        className={`btn primary ${small ? 'tiny' : 'tiny'}`}
+        disabled={blocked || !canAfford}
+        onClick={() => {
+          const res = hostFestival(f.id)
+          if (!res.ok) notify('warning', 'Cannot host festival', res.reason ?? 'Try again later.')
+        }}
+      >
+        {active ? 'Active' : levelLocked ? `Level ${f.unlockLevel}` : canAfford ? 'Host now' : 'Need credits'}
+      </button>
+    )
+  }
 
   return (
     <div className="events">
@@ -266,15 +287,37 @@ function EventsTab() {
           <p>{active.desc}</p>
           <div className="fest-bar"><span style={{ width: `${Math.max(8, activeRatio * 100)}%` }} /></div>
           <div className="fest-bonus">
-            +10 happiness · income boost · ₹{active.completionCredits ?? 300} tourism payout when it concludes
+            +{active.happinessBonus ?? 10} happiness · +{Math.round(((active.commerceBoost ?? 0) + 0.1) * 100)}% income · calmer streets
+            · ₹{active.completionCredits ?? 300} tourism payout when it concludes
           </div>
         </div>
       ) : (
         <div className="active-festival none">
           <div className="active-fest-top"><span className="live-dot idle" /> NO FESTIVAL ACTIVE</div>
-          <p>Host a celebration to lift happiness and fill the streets with light. Festivals last about 3 game hours and pay tourism credits when they conclude.</p>
+          <p>Host a celebration — or wait for the calendar: observances arrive on their dates and take over the streets on their own.</p>
         </div>
       )}
+
+      <div className="section-title">
+        <span>CALENDAR · {formatCalendarDate(today)}</span>
+        <span className="muted-small">auto-celebrated on the day</span>
+      </div>
+      <div className="calendar-list">
+        {upcoming.map((u) => (
+          <div key={`${u.def.id}-${u.date.year}`} className={`cal-row ${u.daysUntil === 0 ? 'today' : ''}`}>
+            <span className="cal-date">
+              <b>{u.date.day}</b>
+              <span>{formatCalendarDate(u.date).split(' ')[1]}</span>
+            </span>
+            <div className="cal-body">
+              <b>{u.def.name}{u.approx ? ' *' : ''}</b>
+              <span>{u.def.tradition} · {u.daysUntil === 0 ? 'today' : u.daysUntil === 1 ? 'tomorrow' : `in ${u.daysUntil} days`}</span>
+            </div>
+            {hostBtn(u.def, true)}
+          </div>
+        ))}
+      </div>
+      <p className="tab-intro">* Lunar observance dates are approximate and moon-sighting dependent; the table is updated yearly in code.</p>
 
       <div className={`event-card founders-card ${active?.id === 'founders' ? '' : 'disabled'}`} style={{ '--fest': founders.neon, '--fest-glow': founders.glow } as CSSProperties}>
         <div className="event-mark">★</div>
@@ -289,36 +332,38 @@ function EventsTab() {
         </div>
       </div>
 
-      <div className="section-title"><span>HOST A CELEBRATION</span><span className="muted-small">₹ credits</span></div>
-      {HOSTABLE_FESTIVALS.map((f) => {
-        const levelLocked = !!f.unlockLevel && level < f.unlockLevel
-        const canAfford = resources.credits >= f.cost
-        const blocked = !!active || levelLocked
+      {TRADITION_ORDER.map((tradition) => {
+        const defs = HOSTABLE_FESTIVALS.filter((f) => (f.tradition ?? 'Civic') === tradition)
+        if (!defs.length) return null
         return (
-          <div
-            key={f.id}
-            className={`event-card ${blocked || !canAfford ? 'disabled' : ''}`}
-            style={{ '--fest': f.neon, '--fest-glow': f.glow } as CSSProperties}
-          >
-            <div className="event-mark">{f.name.slice(0, 1)}</div>
-            <div className="event-body">
-              <div className="event-title">{f.name} <span>{f.hindi}</span></div>
-              <div className="event-sub">{f.subtitle}</div>
-              <p>{f.desc}</p>
-              <div className="event-foot">
-                <span className="event-cost"><Icon name="credits" size={12} /> {formatNum(f.cost)}</span>
-                <button
-                  className="btn primary tiny"
-                  disabled={blocked || !canAfford}
-                  onClick={() => {
-                    const res = hostFestival(f.id)
-                    if (!res.ok) notify('warning', 'Cannot host festival', res.reason ?? 'Try again later.')
-                  }}
+          <div key={tradition}>
+            <div className="section-title"><span>{tradition.toUpperCase()} CELEBRATIONS</span><span className="muted-small">₹ credits</span></div>
+            {defs.map((f) => {
+              const levelLocked = !!f.unlockLevel && level < f.unlockLevel
+              const canAfford = resources.credits >= f.cost
+              const dateInfo = f.calendar ? festivalDateForYear(f, gameDate(clock.totalHours).year) : null
+              return (
+                <div
+                  key={f.id}
+                  className={`event-card ${active || levelLocked || !canAfford ? 'disabled' : ''}`}
+                  style={{ '--fest': f.neon, '--fest-glow': f.glow } as CSSProperties}
                 >
-                  {active ? 'Active' : levelLocked ? `Level ${f.unlockLevel}` : canAfford ? 'Host' : 'Need credits'}
-                </button>
-              </div>
-            </div>
+                  <div className="event-mark">{f.name.slice(0, 1)}</div>
+                  <div className="event-body">
+                    <div className="event-title">{f.name} <span>{f.hindi}</span></div>
+                    <div className="event-sub">
+                      {f.subtitle}
+                      {dateInfo ? ` · ${formatCalendarDate({ year: gameDate(clock.totalHours).year, month: dateInfo.month, day: dateInfo.day })}${dateInfo.approx ? ' *' : ''}` : ''}
+                    </div>
+                    <p>{f.desc}</p>
+                    <div className="event-foot">
+                      <span className="event-cost"><Icon name="credits" size={12} /> {formatNum(f.cost)}</span>
+                      {hostBtn(f)}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )
       })}

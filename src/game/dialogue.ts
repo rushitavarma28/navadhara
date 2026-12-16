@@ -7,6 +7,7 @@ export interface DialogueCityCtx {
   stage: number
   playerName: string
   festivalName?: string
+  festivalDesc?: string
   activeIssues: { title: string; severity: string; area: string }[]
   recentMilestones: string[]
   weather: string
@@ -125,7 +126,7 @@ function topicReply(topic: string, citizen: CitizenProfile, ctx: DialogueCityCtx
       return `Net income is ₹${d.netIncome} a tick — ${d.netIncome >= 0 ? 'the treasury is balanced, which shows in the services' : 'the city spends more than it earns right now; commerce would steady the books'}.`
     case 'festival':
       return ctx.festivalName
-        ? `The ${ctx.festivalName} mood is everywhere — lanterns, drums, the whole lane out after dark. Come by the celebration spots; you will see me there.`
+        ? `The ${ctx.festivalName} mood is everywhere — ${ctx.festivalDesc ? ctx.festivalDesc.split(/[.!]/)[0].toLowerCase() + '. ' : ''}Come by the celebration spots; you will see me there.`
         : 'No festival on right now, but when one comes the whole district pours into the streets. Host one soon — the city needs a reason to dress up.'
     case 'food':
       return `Food is where this city shows off — ${d.commercialCount} markets, food halls and chai ghars. My weakness is a cutting chai after the evening round.`

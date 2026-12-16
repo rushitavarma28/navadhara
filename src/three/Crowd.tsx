@@ -5,6 +5,7 @@ import { useGame } from '../game/store'
 import { Avatar, type AvatarMotion } from './Avatar'
 import { getBuildingDef } from '../game/catalog'
 import { cellToWorld, hourOf } from '../game/sim'
+import { FESTIVAL_MAP } from '../game/festivals'
 import type { CitizenProfile, PlacedBuilding } from '../game/types'
 import { buildGraph, findPath, type Pt } from '../game/navGraph'
 
@@ -65,7 +66,7 @@ export function Crowd() {
     return entranceOf(candidates[idx])
   }
 
-  const scheduleTarget = (citizen: CitizenProfile, hour: number, festivalActive: boolean): { pt: Pt; label: string; key: string } | null => {
+  const scheduleTarget = (citizen: CitizenProfile, hour: number, festivalActive: boolean, crowdDraw = 0.78): { pt: Pt; label: string; key: string } | null => {
     const h = (hour + citizen.routinePhase * 3) % 24
     const home = entranceOf(byId.get(citizen.homeBuildingId ?? ''))
     const work = entranceOf(byId.get(citizen.workBuildingId ?? ''))
@@ -75,7 +76,7 @@ export function Crowd() {
 
     if (festivalActive) {
       const fp = festivalPoint(citizen)
-      if (fp && citizen.routinePhase < 0.78) return { pt: fp, label: 'joining the festival', key: 'festival' }
+      if (fp && citizen.routinePhase < crowdDraw) return { pt: fp, label: 'joining the festival', key: 'festival' }
     }
     if (h >= 22 || h < 5.5) {
       if (home) return { pt: home, label: 'heading home', key: 'home-night' }
@@ -129,6 +130,7 @@ export function Crowd() {
     if (s.screen !== 'game') return
     const hour = hourOf(s.clock)
     const festivalActive = !!s.festival && s.clock.totalHours < s.festival.endsAtHours
+    const crowdDraw = (s.festival ? FESTIVAL_MAP[s.festival.id]?.crowdDraw : undefined) ?? 0.78
     const talkId = s.conversation?.citizenId ?? null
     const playerPos = s.avatarPos
     const agentsArr = citizens.map((c) => agents.current.get(c.id)).filter(Boolean) as Agent[]
@@ -151,7 +153,7 @@ export function Crowd() {
         const needsPlan = elapsed >= agent.thinkAt || (agent.path.length === 0 && elapsed >= agent.idleUntil)
         if (needsPlan) {
           agent.thinkAt = elapsed + 4 + (i % 5)
-          const next = scheduleTarget(citizen, hour, festivalActive)
+          const next = scheduleTarget(citizen, hour, festivalActive, crowdDraw)
           if (next) {
             const samePlace = agent.targetKey === next.key && agent.path.length > 0
             if (!samePlace) {

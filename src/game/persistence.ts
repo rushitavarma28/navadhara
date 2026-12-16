@@ -86,6 +86,8 @@ export function sanitizeSave(raw: unknown): GameSave | null {
     seenTips: Array.isArray(r.seenTips) ? r.seenTips.filter((t) => typeof t === 'string') : [],
     founderFestivalTriggered:
       r.founderFestivalTriggered ?? (typeof r.stage === 'number' && r.stage > 1),
+    calendarTriggered:
+      r.calendarTriggered && typeof r.calendarTriggered === 'object' ? r.calendarTriggered : {},
     citizens: Array.isArray(r.citizens)
       ? r.citizens.filter((c) => c && typeof c.id === 'string' && c.appearance).slice(0, 40)
       : [],

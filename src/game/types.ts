@@ -254,7 +254,7 @@ export interface ActiveFestival {
   id: string
   endsAtHours: number
   /** how the festival started — drives completion rewards */
-  source?: 'hosted' | 'milestone' | 'random'
+  source?: 'hosted' | 'milestone' | 'random' | 'calendar'
   rewarded?: boolean
 }
 
@@ -330,6 +330,8 @@ export interface GameSave {
   eventCooldowns: Record<string, number>
   seenTips: string[]
   founderFestivalTriggered: boolean
+  /** calendar observances already celebrated, keyed `${festivalId}-${year}` */
+  calendarTriggered: Record<string, boolean>
   citizens: CitizenProfile[]
   citizenRequests: CitizenRequest[]
   avatar: AvatarConfig
@@ -416,6 +418,26 @@ export type FestivalPattern =
   | 'kites'
   | 'diyas'
   | 'marigold'
+  | 'pandal'
+  | 'crescent'
+  | 'standards'
+  | 'trees'
+  | 'candles'
+  | 'eggs'
+  | 'rings'
+  | 'harvest'
+  | 'peacock'
+  | 'effigy'
+  | 'fireworks'
+
+export type FestivalTradition =
+  | 'Hindu'
+  | 'Muslim'
+  | 'Christian'
+  | 'Sikh'
+  | 'National'
+  | 'Civic'
+  | 'Seasonal & Tech'
 
 export interface FestivalDef {
   id: string
@@ -437,4 +459,24 @@ export interface FestivalDef {
   milestoneOnly?: boolean
   /** tourism credits paid out when the celebration concludes */
   completionCredits?: number
+  tradition?: FestivalTradition
+  /**
+   * Calendar observance. Fixed festivals use month/day. Lunar or
+   * computus-based festivals carry a per-year table (annually
+   * updateable here) with month/day as the fallback approximation.
+   */
+  calendar?: {
+    month: number
+    day: number
+    byYear?: Record<number, [number, number]>
+    approx?: boolean
+  }
+  /** extra fraction of income while active (bazaars, stalls, tourism) */
+  commerceBoost?: number
+  /** happiness points while active */
+  happinessBonus?: number
+  /** 0..1 share of citizens drawn to celebration spaces */
+  crowdDraw?: number
+  /** 0..1 how much street traffic calms (pedestrianised centres etc.) */
+  trafficCalm?: number
 }

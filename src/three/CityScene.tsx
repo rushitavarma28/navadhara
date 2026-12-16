@@ -6,7 +6,8 @@ import { dayLight } from '../game/sim'
 import { getBuildingDef, footprintOf } from '../game/catalog'
 import { CELL, GRID, WORLD, HALF } from '../game/constants'
 import { FESTIVAL_MAP } from '../game/festivals'
-import type { PlacedBuilding } from '../game/types'
+import type { FestivalDef, PlacedBuilding } from '../game/types'
+import { cellToWorld } from '../game/sim'
 import { BuildingModel } from './BuildingModels'
 import { Roads } from './Roads'
 import {
@@ -74,7 +75,7 @@ export function CityScene() {
       <Traffic buildings={buildings} />
       <Drones />
       <Birds />
-      <FestivalLayer />
+      <FestivalLayer buildings={buildings} />
       <RainLayer />
       <CityLights />
       {cityBuildings.map(({ b, def, x, z, seed }) => (
@@ -997,17 +998,24 @@ function Traffic({ buildings }: { buildings: PlacedBuilding[] }) {
   }, [vehicles])
 
   useFrame((_, dt) => {
+    const gs = useGame.getState()
+    const festDef = gs.festival ? FESTIVAL_MAP[gs.festival.id] : undefined
+    const calm = festDef?.trafficCalm ?? 0
+    const speedFactor = gs.festival ? 1 - calm * 0.7 : 1
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i]
       const r = routes[v.route]
       if (!r) continue
+      // festival streets: slower traffic, and some vehicles parked up entirely
+      const parked = !!festDef && calm >= 0.25 && i % 3 === 0
       // Vehicles are modelled facing +Z; yaw so the nose (+Z) points along
       // the direction of travel, and keep to the right-hand lane.
-      pos.current[i] = (((pos.current[i] + dt * v.speed * 0.06 * v.dir) % 1) + 1) % 1
+      pos.current[i] = (((pos.current[i] + dt * v.speed * 0.06 * v.dir * speedFactor) % 1) + 1) % 1
       const f = r.from + (r.to - r.from) * pos.current[i]
       const lane = v.dir * 0.7
       const g = refs.current[i]
       if (!g) continue
+      g.visible = !parked
       if (r.axis === 'x') {
         // travelling along X: front (+Z local) must face ±X
         g.position.set((f - GRID / 2 + 0.5) * CELL, 0.06, (r.fixed - GRID / 2 + 0.5) * CELL + lane)
@@ -1154,7 +1162,7 @@ function Drones() {
 
 /* ─────────────────────────────────── festival ──────────────────────────────── */
 
-function FestivalLayer() {
+function FestivalLayer({ buildings }: { buildings: PlacedBuilding[] }) {
   const festival = useGame((s) => s.festival)
   const refs = useRef<(THREE.Group | null)[]>([])
   const spin = useRef<THREE.Group>(null)
@@ -1196,6 +1204,28 @@ function FestivalLayer() {
         })
       case 'marigold':
         return mk(38, 31, 10, 3.2)
+      case 'pandal':
+        return mk(24, 28, 9, 2.5)
+      case 'crescent':
+        return mk(20, 34, 18, 3)
+      case 'standards':
+        return mk(16, 30, 6, 1)
+      case 'trees':
+        return mk(18, 30, 8, 2)
+      case 'candles':
+        return mk(30, 28, 4, 1.2)
+      case 'eggs':
+        return mk(22, 28, 5, 1.5)
+      case 'rings':
+        return mk(24, 30, 12, 3)
+      case 'harvest':
+        return mk(20, 30, 7, 2)
+      case 'peacock':
+        return mk(22, 30, 9, 2.5)
+      case 'effigy':
+        return mk(7, 26, 13, 4)
+      case 'fireworks':
+        return mk(24, 38, 24, 5)
       default:
         return mk(18, 32, 16, 3)
     }
@@ -1213,13 +1243,13 @@ function FestivalLayer() {
       }
     })
     if (spin.current) {
-      if (pattern === 'garba' || pattern === 'tech' || pattern === 'tricolour') spin.current.rotation.y += 0.0016
+      if (pattern === 'garba' || pattern === 'tech' || pattern === 'tricolour' || pattern === 'rings' || pattern === 'crescent' || pattern === 'fireworks') spin.current.rotation.y += 0.0016
       if (pattern === 'marigold') spin.current.rotation.y += 0.0007
     }
   })
   if (!def) return null
 
-  const spinning = pattern === 'garba' || pattern === 'tech' || pattern === 'tricolour' || pattern === 'marigold'
+  const spinning = pattern === 'garba' || pattern === 'tech' || pattern === 'tricolour' || pattern === 'marigold' || pattern === 'rings' || pattern === 'crescent' || pattern === 'fireworks'
 
   return (
     <group>
@@ -1254,11 +1284,97 @@ function FestivalLayer() {
                 <coneGeometry args={[0.95, 0.55, 10]} />
                 <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.9} />
               </mesh>
-            ) : pattern === 'tech' ? (
+            ) : pattern === 'tech' || pattern === 'fireworks' ? (
               <mesh>
                 <octahedronGeometry args={[0.65, 0]} />
                 <meshBasicMaterial color={l.c} toneMapped={false} wireframe transparent opacity={0.85} />
               </mesh>
+            ) : pattern === 'pandal' ? (
+              <mesh>
+                <coneGeometry args={[0.8, 1.7, 4]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.92} />
+              </mesh>
+            ) : pattern === 'crescent' ? (
+              <>
+                <mesh rotation={[0, 0, 2.4]}>
+                  <torusGeometry args={[0.5, 0.14, 8, 20, Math.PI * 1.35]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} />
+                </mesh>
+                <mesh position={[0.45, 0.35, 0]}>
+                  <sphereGeometry args={[0.11, 8, 8]} />
+                  <meshBasicMaterial color="#fff3c4" toneMapped={false} />
+                </mesh>
+              </>
+            ) : pattern === 'standards' ? (
+              <>
+                <mesh position={[0, -0.4, 0]}>
+                  <cylinderGeometry args={[0.035, 0.035, 2.2, 6]} />
+                  <meshBasicMaterial color="#cbb98a" toneMapped={false} />
+                </mesh>
+                <mesh position={[0.3, 0.45, 0]}>
+                  <boxGeometry args={[0.65, 0.9, 0.05]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} side={THREE.DoubleSide} />
+                </mesh>
+              </>
+            ) : pattern === 'trees' ? (
+              <>
+                <mesh position={[0, -0.1, 0]}>
+                  <coneGeometry args={[0.62, 1.5, 10]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0.85, 0]}>
+                  <sphereGeometry args={[0.13, 8, 8]} />
+                  <meshBasicMaterial color="#ffd24d" toneMapped={false} />
+                </mesh>
+              </>
+            ) : pattern === 'candles' ? (
+              <>
+                <mesh position={[0, -0.25, 0]}>
+                  <cylinderGeometry args={[0.09, 0.11, 0.6, 8]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0.18, 0]}>
+                  <sphereGeometry args={[0.09, 8, 8]} />
+                  <meshBasicMaterial color="#fff3c4" toneMapped={false} />
+                </mesh>
+              </>
+            ) : pattern === 'eggs' ? (
+              <mesh scale={[1, 1.35, 1]}>
+                <sphereGeometry args={[0.34, 10, 10]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.92} />
+              </mesh>
+            ) : pattern === 'rings' ? (
+              <mesh rotation={[0.3, 0, 0]}>
+                <torusGeometry args={[0.55, 0.1, 8, 24]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} />
+              </mesh>
+            ) : pattern === 'harvest' ? (
+              <mesh rotation={[Math.PI, 0, 0]}>
+                <coneGeometry args={[0.45, 1.2, 8]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} />
+              </mesh>
+            ) : pattern === 'peacock' ? (
+              <>
+                <mesh scale={[1, 1.4, 0.35]}>
+                  <coneGeometry args={[0.5, 1.1, 10]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.92} />
+                </mesh>
+                <mesh position={[0, 0.15, 0.22]}>
+                  <sphereGeometry args={[0.1, 8, 8]} />
+                  <meshBasicMaterial color="#ffd24d" toneMapped={false} />
+                </mesh>
+              </>
+            ) : pattern === 'effigy' ? (
+              <>
+                <mesh position={[0, -0.3, 0]}>
+                  <coneGeometry args={[0.55, 2.1, 8]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.95} />
+                </mesh>
+                <mesh position={[0, 0.95, 0]}>
+                  <sphereGeometry args={[0.26, 8, 8]} />
+                  <meshBasicMaterial color="#ffd24d" toneMapped={false} />
+                </mesh>
+              </>
             ) : (
               <>
                 <mesh>
@@ -1300,6 +1416,220 @@ function FestivalLayer() {
           <meshBasicMaterial color={palette[0]} transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
         </mesh>
       )}
+          <FestivalStreetDecor def={def} buildings={buildings} />
+    </group>
+  )
+}
+
+/* ─────────────────────── festival street dressing ───────────────────────
+   Banners, entrance arches, string lights, temporary stalls and a stage,
+   anchored to the city's cultural building (or central plaza). */
+
+function makeFestivalSignTexture(def: FestivalDef) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 640
+  canvas.height = 260
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    ctx.fillStyle = '#081120'
+    ctx.fillRect(0, 0, 640, 260)
+    ctx.strokeStyle = def.neon
+    ctx.lineWidth = 10
+    ctx.strokeRect(14, 14, 612, 232)
+    ctx.strokeStyle = def.glow
+    ctx.lineWidth = 3
+    ctx.strokeRect(34, 34, 572, 192)
+    ctx.textAlign = 'center'
+    ctx.fillStyle = '#f4fbff'
+    ctx.font = '700 74px Rajdhani, Mukta, sans-serif'
+    ctx.fillText(def.name.toUpperCase(), 320, 124)
+    ctx.fillStyle = def.neon
+    ctx.font = '500 52px "Tiro Devanagari Hindi", Mukta, serif'
+    ctx.fillText(def.hindi, 320, 196)
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
+}
+
+function FestivalStreetDecor({ def, buildings }: { def: FestivalDef; buildings: PlacedBuilding[] }) {
+  const signTex = useMemo(() => makeFestivalSignTexture(def), [def])
+  const bulbsRef = useRef<THREE.InstancedMesh>(null)
+
+  const layout = useMemo(() => {
+    const roadCells = buildings.filter((b) => b.typeId === 'road')
+    const roadSetLocal = new Set(roadCells.map((b) => `${b.x},${b.z}`))
+    const anchorB =
+      buildings.find((b) => getBuildingDef(b.typeId)?.category === 'culture') ??
+      buildings.find((b) => b.typeId === 'stadium') ??
+      buildings.find((b) => b.typeId === 'park') ??
+      buildings.find((b) => b.typeId === 'market')
+    let anchor = { x: 0, z: 0 }
+    if (anchorB) {
+      const bd = getBuildingDef(anchorB.typeId)
+      const [w, d] = bd ? footprintOf(bd, anchorB.rotation) : [1, 1]
+      anchor = cellToWorld(anchorB.x + Math.floor(w / 2), anchorB.z + Math.floor(d / 2))
+    }
+    const sortedRoads = roadCells
+      .map((b) => ({ b, p: cellToWorld(b.x, b.z) }))
+      .sort((a, z) => Math.hypot(a.p.x - anchor.x, a.p.z - anchor.z) - Math.hypot(z.p.x - anchor.x, z.p.z - anchor.z))
+    const banners = sortedRoads.filter((_, i) => i % 5 === 0).slice(0, 8).map((r) => r.p)
+    const intersections = sortedRoads
+      .filter(({ b }) => roadSetLocal.has(`${b.x + 1},${b.z}`) && roadSetLocal.has(`${b.x - 1},${b.z}`) && roadSetLocal.has(`${b.x},${b.z + 1}`) && roadSetLocal.has(`${b.x},${b.z - 1}`))
+      .slice(0, 3)
+      .map((r) => r.p)
+    const bulbs: { x: number; y: number; z: number; c: string }[] = []
+    sortedRoads.slice(0, 30).forEach((r, ci) => {
+      for (let k = 0; k < 3; k++) {
+        bulbs.push({
+          x: r.p.x - 1.4 + k * 1.4,
+          y: 5.4 - Math.sin((k / 2) * Math.PI) * 0.5,
+          z: r.p.z + (ci % 2 === 0 ? 1.6 : -1.6),
+          c: def.colors[(ci * 3 + k) % def.colors.length],
+        })
+      }
+    })
+    const stalls = Array.from({ length: 6 }).map((_, i) => {
+      const a = 0.5 + i * 1.05
+      const r = 11 + ((i * 29) % 5)
+      return {
+        x: anchor.x + Math.cos(a) * r,
+        z: anchor.z + Math.sin(a) * r,
+        rot: -a + Math.PI / 2,
+        canopy: def.colors[i % def.colors.length],
+        counter: def.colors[(i + 2) % def.colors.length],
+      }
+    })
+    return { anchor, banners, intersections, bulbs, stalls, stage: { x: anchor.x + 10, z: anchor.z - 8 } }
+  }, [buildings, def])
+
+  useLayoutEffect(() => {
+    const mesh = bulbsRef.current
+    if (!mesh) return
+    const dummy = new THREE.Object3D()
+    layout.bulbs.forEach((b, i) => {
+      dummy.position.set(b.x, b.y, b.z)
+      dummy.scale.setScalar(1)
+      dummy.rotation.set(0, 0, 0)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+      mesh.setColorAt(i, new THREE.Color(b.c))
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+  }, [layout])
+
+  const stageFace = Math.atan2(layout.anchor.x - layout.stage.x, layout.anchor.z - layout.stage.z)
+
+  return (
+    <group>
+      {/* celebration stage facing the anchor building */}
+      <group position={[layout.stage.x, 0, layout.stage.z]} rotation={[0, stageFace, 0]}>
+        <mesh position={[0, 0.55, 0]} receiveShadow>
+          <boxGeometry args={[11, 1.1, 6]} />
+          <meshStandardMaterial color="#101c2c" roughness={0.5} metalness={0.4} />
+        </mesh>
+        <mesh position={[0, 1.14, 3.02]}>
+          <boxGeometry args={[11, 0.16, 0.08]} />
+          <meshBasicMaterial color={def.neon} toneMapped={false} />
+        </mesh>
+        <mesh position={[0, 3.4, -2.9]}>
+          <planeGeometry args={[12.5, 4.6]} />
+          <meshBasicMaterial map={signTex} toneMapped={false} side={THREE.DoubleSide} />
+        </mesh>
+        {[-5.6, 5.6].map((x) => (
+          <group key={x}>
+            <mesh position={[x, 3, -2.9]}>
+              <cylinderGeometry args={[0.09, 0.09, 6, 6]} />
+              <meshStandardMaterial color="#8fa3b8" roughness={0.4} metalness={0.7} />
+            </mesh>
+            <mesh position={[x, 6.2, -2.9]}>
+              <sphereGeometry args={[0.34, 10, 10]} />
+              <meshBasicMaterial color={def.glow} toneMapped={false} />
+            </mesh>
+          </group>
+        ))}
+        <pointLight position={[0, 5, 2]} color={def.glow} intensity={60} distance={30} decay={1.7} />
+      </group>
+
+      {/* temporary festival stalls around the anchor */}
+      {layout.stalls.map((s, i) => (
+        <group key={i} position={[s.x, 0, s.z]} rotation={[0, s.rot, 0]}>
+          <mesh position={[0, 0.55, 0]} castShadow>
+            <boxGeometry args={[2.5, 1.1, 1.3]} />
+            <meshStandardMaterial color="#1c2b3f" roughness={0.6} metalness={0.25} />
+          </mesh>
+          <mesh position={[0, 1.35, 0]}>
+            <boxGeometry args={[2.5, 0.14, 1.3]} />
+            <meshBasicMaterial color={s.counter} toneMapped={false} />
+          </mesh>
+          <mesh position={[0, 2.35, 0]} rotation={[0.16, 0, 0]} castShadow>
+            <boxGeometry args={[3, 0.12, 2]} />
+            <meshBasicMaterial color={s.canopy} toneMapped={false} side={THREE.DoubleSide} />
+          </mesh>
+          {[-1.3, 1.3].map((x) => (
+            <mesh key={x} position={[x, 1.15, 0.8]}>
+              <cylinderGeometry args={[0.045, 0.045, 2.3, 6]} />
+              <meshStandardMaterial color="#8fa3b8" roughness={0.4} metalness={0.7} />
+            </mesh>
+          ))}
+          {[-0.8, 0, 0.8].map((x, gi) => (
+            <mesh key={x} position={[x, 1.55, 0.2]}>
+              <sphereGeometry args={[0.17, 8, 8]} />
+              <meshBasicMaterial color={def.colors[(i + gi) % def.colors.length]} toneMapped={false} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+
+      {/* street banners with festival signage */}
+      {layout.banners.map((p, i) => (
+        <group key={i} position={[p.x + 1.7, 0, p.z - 1.7]} rotation={[0, (i % 2 === 0 ? 0 : Math.PI / 2) + 0.35, 0]}>
+          <mesh position={[0, 3.1, 0]} castShadow>
+            <cylinderGeometry args={[0.07, 0.09, 6.2, 6]} />
+            <meshStandardMaterial color="#8fa3b8" roughness={0.4} metalness={0.7} />
+          </mesh>
+          <mesh position={[1.25, 5.15, 0]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.045, 0.045, 2.5, 6]} />
+            <meshStandardMaterial color="#8fa3b8" roughness={0.4} metalness={0.7} />
+          </mesh>
+          <mesh position={[1.25, 4.35, 0]}>
+            <planeGeometry args={[2.4, 1.5]} />
+            <meshBasicMaterial map={signTex} toneMapped={false} side={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[1.25, 5.35, 0]}>
+            <sphereGeometry args={[0.14, 8, 8]} />
+            <meshBasicMaterial color={def.neon} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* entrance arches over intersections */}
+      {layout.intersections.map((p, i) => (
+        <group key={i} position={[p.x, 0, p.z]} rotation={[0, i % 2 === 0 ? Math.PI / 2 : 0, 0]}>
+          <mesh position={[0, 0.1, 0]}>
+            <torusGeometry args={[3.4, 0.16, 8, 24, Math.PI]} />
+            <meshBasicMaterial color={def.colors[i % def.colors.length]} toneMapped={false} />
+          </mesh>
+          {[-3.4, 3.4].map((x) => (
+            <mesh key={x} position={[x, 0.6, 0]}>
+              <cylinderGeometry args={[0.12, 0.14, 1.3, 6]} />
+              <meshStandardMaterial color="#8fa3b8" roughness={0.4} metalness={0.7} />
+            </mesh>
+          ))}
+          <mesh position={[0, 3.65, 0]}>
+            <sphereGeometry args={[0.3, 10, 10]} />
+            <meshBasicMaterial color={def.glow} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* string lights along nearby streets */}
+      <instancedMesh ref={bulbsRef} args={[undefined, undefined, Math.max(1, layout.bulbs.length)]}>
+        <sphereGeometry args={[0.1, 6, 6]} />
+        <meshBasicMaterial color="#ffffff" toneMapped={false} />
+      </instancedMesh>
     </group>
   )
 }
