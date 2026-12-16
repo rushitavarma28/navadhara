@@ -13,8 +13,31 @@ import {
   evaluateMissions,
   nextWeatherTime,
 } from './sim'
-import { FESTIVAL_DURATION_HOURS, FESTIVAL_MAP, FESTIVALS } from './festivals'
+import { FESTIVAL_MAP, HOSTABLE_FESTIVALS, festivalDuration } from './festivals'
 import { RESEARCH_MAP } from './research'
+import {
+  TUTORIAL_STEPS,
+  type TutorialContext,
+} from './tutorial'
+import {
+  TIPS,
+  eligibleEvents,
+  evaluateIssueSignals,
+  feedbackFromTemplate,
+  pickFeedback,
+  reconcileIssues,
+  type CitySignalContext,
+} from './issues'
+import { UNLOCKS, detectMilestones, levelForXp } from './progression'
+import {
+  citizensForPopulation,
+  citizenMood,
+  ensureCitizens,
+  makeRequest,
+  requestFulfilled,
+  type RequestDef,
+} from './npc'
+import { detectTopics, fetchAiReply, generateReply, type DialogueCityCtx } from './dialogue'
 import { audio } from './audio'
 import {
   DEFAULT_SETTINGS,
@@ -29,6 +52,11 @@ import type {
   ActiveFestival,
   BuildingCategory,
   CameraMode,
+  ChatMessage,
+  CitizenFeedback,
+  CitizenProfile,
+  CitizenRequest,
+  CityIssue,
   DerivedStats,
   GameClock,
   GameResources,
@@ -37,6 +65,7 @@ import type {
   PlacedBuilding,
   Screen,
   Settings,
+  TimelineEvent,
   Weather,
 } from './types'
 
@@ -53,7 +82,7 @@ export type ModalId =
   | 'avatar'
   | null
 
-export type PanelTab = 'missions' | 'events' | 'alerts'
+export type PanelTab = 'missions' | 'issues' | 'events' | 'alerts' | 'citizens' | 'rewards' | 'timeline'
 
 export interface PlaceResult {
   ok: boolean
@@ -75,8 +104,25 @@ interface GameSlice {
   avatar: GameSave['avatar']
   avatarPos: { x: number; z: number }
   tutorialStep: number
+  tutorialStatus: GameSave['tutorialStatus']
+  xp: number
+  issues: GameSave['issues']
+  issueCooldowns: Record<string, number>
+  feedback: GameSave['feedback']
+  feedbackCooldowns: Record<string, number>
+  timeline: GameSave['timeline']
+  eventCooldowns: Record<string, number>
+  seenTips: string[]
+  founderFestivalTriggered: boolean
+  citizens: CitizenProfile[]
+  citizenRequests: CitizenRequest[]
   victoryShown: boolean
   createdAt: number
+}
+
+export interface ConversationState {
+  citizenId: string
+  messages: ChatMessage[]
 }
 
 export interface NavadharaStore extends GameSlice {
@@ -101,11 +147,17 @@ export interface NavadharaStore extends GameSlice {
   ghost: { x: number; z: number; valid: boolean; reason: string } | null
   nearbyBuildingId: string | null
   nearbyStall: { key: string; name: string } | null
+  nearbyCitizenId: string | null
+  citizenActivities: Record<string, string>
+  conversation: ConversationState | null
+  conversationBusy: boolean
   snackUntil: number
   viewReset: number
   setGhost: (ghost: { x: number; z: number; valid: boolean; reason: string } | null) => void
   setNearbyBuilding: (id: string | null) => void
   setNearbyStall: (stall: { key: string; name: string } | null) => void
+  setNearbyCitizen: (id: string | null) => void
+  setCitizenActivity: (id: string, label: string) => void
   eatAtStall: () => PlaceResult
   resetView: () => void
 
@@ -130,6 +182,17 @@ export interface NavadharaStore extends GameSlice {
   demolishBuilding: (id: string) => PlaceResult
   visitBuilding: (id: string) => void
   completeTutorial: () => void
+  skipTutorial: () => void
+  replayTutorial: () => void
+  setTutorialStep: (step: number) => void
+  nextTutorialStep: () => void
+  prevTutorialStep: () => void
+  investigateIssue: (id: string) => void
+  planIssueFix: (id: string) => void
+  openConversation: (citizenId: string) => void
+  closeConversation: () => void
+  sendChatMessage: (text: string) => Promise<void>
+  respondToRequest: (id: string, action: 'accept' | 'save' | 'dismiss') => void
 
   // panels
   setPanelTab: (tab: PanelTab, open?: boolean) => void
@@ -167,7 +230,7 @@ function initialDerived(): DerivedStats {
 
 function snapshotOf(s: GameSlice): GameSave {
   return {
-    version: 2,
+    version: 3,
     createdAt: s.createdAt,
     lastPlayed: Date.now(),
     buildings: s.buildings,
@@ -181,6 +244,18 @@ function snapshotOf(s: GameSlice): GameSave {
     stage: s.stage,
     researched: s.researched,
     tutorialStep: s.tutorialStep,
+    tutorialStatus: s.tutorialStatus,
+    xp: s.xp,
+    issues: s.issues,
+    issueCooldowns: s.issueCooldowns,
+    feedback: s.feedback,
+    feedbackCooldowns: s.feedbackCooldowns,
+    timeline: s.timeline,
+    eventCooldowns: s.eventCooldowns,
+    seenTips: s.seenTips,
+    founderFestivalTriggered: s.founderFestivalTriggered,
+    citizens: s.citizens,
+    citizenRequests: s.citizenRequests,
     avatar: s.avatar,
     stats: s.stats,
     avatarPos: s.avatarPos,
@@ -254,12 +329,52 @@ export const useGame = create<NavadharaStore>((set, get) => {
     let victoryShown = merged.victoryShown
     let modal = merged.modal
     let tutorialStep = merged.tutorialStep
+    let tutorialStatus = merged.tutorialStatus
     let stats = merged.stats
+    let xp = Math.max(0, merged.xp ?? 0)
+    const prevLevel = levelForXp(xp)
+    let festival = merged.festival
+    let founderFestivalTriggered = merged.founderFestivalTriggered
+    let timeline: TimelineEvent[] = merged.timeline ?? []
+    let feedback: CitizenFeedback[] = merged.feedback ?? []
+
+    /* festival completion payout (hosted, random or milestone) */
+    const prevFestival = current.festival
+    if (
+      prevFestival &&
+      festival === null &&
+      merged.clock.totalHours >= prevFestival.endsAtHours &&
+      !prevFestival.rewarded
+    ) {
+      const fdef = FESTIVAL_MAP[prevFestival.id]
+      const payout = fdef?.completionCredits ?? 300
+      resources = { ...resources, credits: resources.credits + payout }
+      xp += 60
+      notifications.push({
+        id: uid(),
+        kind: 'success',
+        title: `${fdef?.name ?? 'Festival'} concludes`,
+        body: `Tourism and street trade bring ₹${payout} into the treasury. +60 XP.`,
+        time: Date.now(),
+      })
+      timeline = [
+        ...timeline,
+        {
+          id: uid('tl'),
+          kind: `festival-${prevFestival.id}-${Math.floor(prevFestival.endsAtHours)}`,
+          title: `${fdef?.name ?? 'Festival'} celebrated`,
+          body: `${fdef?.subtitle ?? ''} The city celebrated, together.`,
+          day: Math.floor(merged.clock.totalHours / 24) + 1,
+          timeHours: merged.clock.totalHours,
+        },
+      ]
+    }
 
     if (checkMissions) {
       const ev = evaluateMissions(snapshotOf({ ...merged, resources }), derived)
       if (ev.completedNow.length) {
         completedMissions = ev.completed
+        xp += ev.xp
         resources = {
           credits: resources.credits + ev.reward.credits,
           materials: resources.materials + ev.reward.materials,
@@ -277,11 +392,10 @@ export const useGame = create<NavadharaStore>((set, get) => {
             id: uid(),
             kind: 'mission',
             title: `Mission complete · ${m.title}`,
-            body: rewardBits ? `Reward: ${rewardBits}` : m.desc,
+            body: `${rewardBits ? `Reward: ${rewardBits} · ` : ''}+XP for the treasury of trust.`,
             time: Date.now(),
           })
         }
-        if (ev.completedNow.some((m) => m.id === 's1-home')) tutorialStep = Math.max(tutorialStep, 2)
         audio.play('notify')
       }
       if (ev.stageUp) {
@@ -295,6 +409,46 @@ export const useGame = create<NavadharaStore>((set, get) => {
           time: Date.now(),
         })
         audio.play('festival')
+        /* Stage 1 completion triggers the Founder's Festival as a real city event */
+        if (ev.stageUpFrom === 1 && !founderFestivalTriggered) {
+          founderFestivalTriggered = true
+          festival = {
+            id: 'founders',
+            endsAtHours: merged.clock.totalHours + festivalDuration('founders'),
+            source: 'milestone',
+          }
+          stats = { ...stats, festivalsHosted: stats.festivalsHosted + 1 }
+          timeline = [
+            ...timeline,
+            {
+              id: uid('tl'),
+              kind: 'founders-festival',
+              title: "Founder's Festival",
+              body: 'Every founding objective complete — marigold torans, brass lamps and dhol drums fill Navadhara.',
+              day: Math.floor(merged.clock.totalHours / 24) + 1,
+              timeHours: merged.clock.totalHours,
+            },
+          ]
+          notifications.push({
+            id: uid(),
+            kind: 'event',
+            title: "The Founder's Festival begins!",
+            body: 'Navadhara celebrates its founding. Lanterns over every street — and a tourism payout when it concludes.',
+            time: Date.now(),
+          })
+          feedback = [
+            {
+              id: uid('fb'),
+              who: 'The whole mohalla',
+              role: 'Founding celebration',
+              text: 'We did it — homes, water, light and a park. This really feels like a city now. Thank you, planner!',
+              sentiment: 'positive' as const,
+              day: Math.floor(merged.clock.totalHours / 24) + 1,
+              timeHours: merged.clock.totalHours,
+            },
+            ...feedback,
+          ].slice(0, 40)
+        }
       }
       if (ev.victory && !victoryShown) {
         victoryShown = true
@@ -309,6 +463,180 @@ export const useGame = create<NavadharaStore>((set, get) => {
       }
     }
 
+    /* ── dynamic city issues: detected from the actual derived statistics ── */
+    const signalCtx: CitySignalContext = {
+      derived,
+      population: merged.population,
+      buildings: merged.buildings,
+      resources,
+      stage,
+      clockHours: merged.clock.totalHours,
+      weather: merged.weather,
+      festivalActive: !!festival && merged.clock.totalHours < festival.endsAtHours,
+    }
+    const rec = reconcileIssues({
+      existing: merged.issues ?? [],
+      signals: evaluateIssueSignals(signalCtx),
+      cooldowns: merged.issueCooldowns ?? {},
+      clockHours: merged.clock.totalHours,
+    })
+    let issues = rec.issues
+    let issueCooldowns = rec.cooldowns
+    if (rec.resolved.length || rec.created.length || rec.escalated.length) {
+      if (rec.creditsReward) resources = { ...resources, credits: resources.credits + rec.creditsReward }
+      xp += rec.xpReward
+      if (rec.resolved.length) {
+        stats = { ...stats, issuesResolved: stats.issuesResolved + rec.resolved.length }
+        for (const iss of rec.resolved) {
+          notifications.push({
+            id: uid(),
+            kind: 'success',
+            title: `Issue resolved · ${iss.title}`,
+            body: `${iss.area} is fixed. +${Math.round(iss.xpReward * (iss.severity === 'critical' ? 1.5 : iss.severity === 'moderate' ? 1 : 0.7))} XP credited.`,
+            time: Date.now(),
+          })
+          feedback = [
+            {
+              id: uid('fb'),
+              who: 'Ward residents',
+              role: iss.area,
+              text: `The ${iss.title.toLowerCase().replace('citizens are unhappy', 'mood')} problem is sorted — thank you for listening to us.`,
+              sentiment: 'positive' as const,
+              day: Math.floor(merged.clock.totalHours / 24) + 1,
+              timeHours: merged.clock.totalHours,
+              relatedIssueId: iss.id,
+            },
+            ...feedback,
+          ].slice(0, 40)
+        }
+        audio.play('notify')
+      }
+      for (const iss of rec.escalated) {
+        notifications.push({
+          id: uid(),
+          kind: 'warning',
+          title: `Issue escalated · ${iss.title}`,
+          body: `${iss.area} — now ${iss.severity}. ${iss.cause}`,
+          time: Date.now(),
+        })
+      }
+      for (const iss of rec.created) {
+        notifications.push({
+          id: uid(),
+          kind: iss.severity === 'critical' ? 'warning' : 'info',
+          title: `New city issue · ${iss.title}`,
+          body: `${iss.area}. ${iss.suggestions[0] ?? iss.cause}`,
+          time: Date.now(),
+        })
+      }
+    }
+
+    /* ── timeline milestones from real city state ── */
+    const newMilestones = detectMilestones({
+      buildings: merged.buildings,
+      population: merged.population,
+      derived,
+      clock: merged.clock,
+      timeline,
+      stage,
+      stats: {
+        festivalsHosted: stats.festivalsHosted,
+        issuesResolved: stats.issuesResolved,
+        placed: stats.placed,
+      },
+    })
+    if (newMilestones.length) timeline = [...timeline, ...newMilestones].slice(-160)
+
+    /* ── citizens grow with the population; accepted requests resolve from real state ── */
+    let citizens = ensureCitizens(
+      merged.citizens ?? [],
+      citizensForPopulation(merged.population),
+      merged.createdAt,
+      merged.buildings,
+    )
+    let citizenRequests = merged.citizenRequests ?? []
+    {
+      const reqCtx = { derived, buildings: merged.buildings, population: merged.population }
+      let changedReq = false
+      citizenRequests = citizenRequests.map((req) => {
+        if ((req.status === 'accepted' || req.status === 'saved') && requestFulfilled(req, reqCtx)) {
+          changedReq = true
+          xp += 35
+          notifications.push({
+            id: uid(),
+            kind: 'success',
+            title: `Citizen request fulfilled · ${req.title}`,
+            body: `${req.citizenName} asked for this — and it is done. +35 XP. Talk to them in Walk mode to hear it from them.`,
+            time: Date.now(),
+          })
+          citizens = citizens.map((c) =>
+            c.id === req.citizenId ? { ...c, relationship: Math.min(100, c.relationship + 10) } : c,
+          )
+          return { ...req, status: 'fulfilled' as const }
+        }
+        return req
+      })
+      void changedReq
+    }
+
+    /* ── planner level-ups & unlocks ── */
+    const newLevel = levelForXp(xp)
+    if (newLevel > prevLevel) {
+      notifications.push({
+        id: uid(),
+        kind: 'event',
+        title: `Planner level ${newLevel} reached`,
+        body: 'Your experience shapes the city. New unlocks may now be available in the Rewards panel.',
+        time: Date.now(),
+      })
+      const freshUnlocks = UNLOCKS.filter((u) => u.level === newLevel)
+      for (const u of freshUnlocks) {
+        notifications.push({
+          id: uid(),
+          kind: 'success',
+          title: `Unlocked · ${u.title}`,
+          body: `${u.hindi} — ${u.desc}`,
+          time: Date.now(),
+        })
+      }
+      timeline = [
+        ...timeline,
+        {
+          id: uid('tl'),
+          kind: `level-${newLevel}`,
+          title: `Planner level ${newLevel}`,
+          body: freshUnlocks.length
+            ? `Unlocked: ${freshUnlocks.map((u) => u.title).join(', ')}.`
+            : 'Another season of planning, honoured.',
+          day: Math.floor(merged.clock.totalHours / 24) + 1,
+          timeHours: merged.clock.totalHours,
+        },
+      ]
+      audio.play('festival')
+    }
+
+    /* ── tutorial auto-advance on real gameplay conditions ── */
+    if (tutorialStatus === 'active') {
+      const tctx: TutorialContext = {
+        buildings: merged.buildings,
+        derived,
+        population: merged.population,
+        stage,
+        buildOpen: merged.buildOpen,
+        panelTab: merged.panelTab,
+        rightPanelOpen: merged.rightPanelOpen,
+        modal,
+        selectedTypeId: merged.selectedTypeId,
+      }
+      let idx = Math.min(tutorialStep, TUTORIAL_STEPS.length - 1)
+      while (idx < TUTORIAL_STEPS.length - 1) {
+        const def = TUTORIAL_STEPS[idx]
+        if (def.completeWhen && def.completeWhen(tctx)) idx++
+        else break
+      }
+      tutorialStep = idx
+    }
+
     set({
       ...changes,
       derived,
@@ -319,8 +647,43 @@ export const useGame = create<NavadharaStore>((set, get) => {
       victoryShown,
       modal,
       tutorialStep,
+      tutorialStatus,
       stats,
+      xp,
+      issues,
+      issueCooldowns,
+      feedback,
+      timeline: timeline.slice(-160),
+      festival,
+      founderFestivalTriggered,
+      citizens,
+      citizenRequests,
     })
+  }
+
+  /** advance gated tutorial steps when an event-based condition becomes true */
+  const advanceTutorialFor = (patch: Partial<TutorialContext>) => {
+    const s = get()
+    if (s.tutorialStatus !== 'active') return s.tutorialStep
+    const ctx: TutorialContext = {
+      buildings: s.buildings,
+      derived: s.derived,
+      population: s.population,
+      stage: s.stage,
+      buildOpen: s.buildOpen,
+      panelTab: s.panelTab,
+      rightPanelOpen: s.rightPanelOpen,
+      modal: s.modal,
+      selectedTypeId: s.selectedTypeId,
+      ...patch,
+    }
+    let idx = Math.min(s.tutorialStep, TUTORIAL_STEPS.length - 1)
+    while (idx < TUTORIAL_STEPS.length - 1) {
+      const def = TUTORIAL_STEPS[idx]
+      if (def.completeWhen && def.completeWhen(ctx)) idx++
+      else break
+    }
+    return idx
   }
 
   const addNotification = (kind: Notification['kind'], title: string, body: string) => {
@@ -356,6 +719,10 @@ export const useGame = create<NavadharaStore>((set, get) => {
     ghost: null,
     nearbyBuildingId: null,
     nearbyStall: null,
+    nearbyCitizenId: null,
+    citizenActivities: {},
+    conversation: null,
+    conversationBusy: false,
     snackUntil: 0,
     viewReset: 0,
 
@@ -364,6 +731,15 @@ export const useGame = create<NavadharaStore>((set, get) => {
     setNearbyBuilding: (id) => set({ nearbyBuildingId: id }),
 
     setNearbyStall: (stall) => set({ nearbyStall: stall }),
+
+    setNearbyCitizen: (id) => {
+      if (get().nearbyCitizenId !== id) set({ nearbyCitizenId: id })
+    },
+
+    setCitizenActivity: (id, label) => {
+      if (get().citizenActivities[id] !== label)
+        set({ citizenActivities: { ...get().citizenActivities, [id]: label } })
+    },
 
     eatAtStall: () => {
       const s = get()
@@ -414,6 +790,10 @@ export const useGame = create<NavadharaStore>((set, get) => {
         rightPanelOpen: true,
         visitCooldowns: {},
         alertCooldowns: {},
+        nearbyCitizenId: null,
+        citizenActivities: {},
+        conversation: null,
+        conversationBusy: false,
       })
     },
 
@@ -510,19 +890,18 @@ export const useGame = create<NavadharaStore>((set, get) => {
           nearbyBuildingId: null,
         })
       } else {
-        set({ cameraMode: mode })
+        set({ cameraMode: mode, nearbyCitizenId: null })
       }
     },
 
     setBuildOpen: (open) => {
-      const s = get()
       if (open) {
         set({
           buildOpen: true,
           cameraMode: 'orbit',
           modal: null,
           selectedBuildingId: null,
-          tutorialStep: s.tutorialStep < 1 ? 1 : s.tutorialStep,
+          tutorialStep: advanceTutorialFor({ buildOpen: true }),
         })
       } else {
         set({ buildOpen: false, selectedTypeId: null, buildRotation: 0, ghost: null })
@@ -540,6 +919,11 @@ export const useGame = create<NavadharaStore>((set, get) => {
         audio.play('error')
         return
       }
+      if (def.unlockLevel && levelForXp(s.xp) < def.unlockLevel) {
+        get().notify('warning', 'Locked by planner level', `${def.name} unlocks at planner level ${def.unlockLevel}. Earn XP from missions and issues.`)
+        audio.play('error')
+        return
+      }
       set({
         selectedTypeId: typeId,
         buildRotation: 0,
@@ -549,7 +933,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
         modal: null,
         selectedBuildingId: null,
         rightPanelOpen: false,
-        tutorialStep: s.tutorialStep < 1 ? 1 : s.tutorialStep,
+        tutorialStep: advanceTutorialFor({ buildOpen: true, selectedTypeId: typeId }),
       })
       audio.play('click')
     },
@@ -566,6 +950,8 @@ export const useGame = create<NavadharaStore>((set, get) => {
       const def = getBuildingDef(typeId)
       if (!def) return { ok: false, reason: 'Unknown building' }
       if (def.stage > s.stage) return { ok: false, reason: `Unlocks at stage ${def.stage}` }
+      if (def.unlockLevel && levelForXp(s.xp) < def.unlockLevel)
+        return { ok: false, reason: `Unlocks at planner level ${def.unlockLevel}` }
       if (s.resources.credits < def.costCredits)
         return { ok: false, reason: `Need ₹${def.costCredits - Math.floor(s.resources.credits)} more credits` }
       if (s.resources.materials < def.costMaterials)
@@ -598,7 +984,7 @@ export const useGame = create<NavadharaStore>((set, get) => {
             materials: s.resources.materials - def.costMaterials,
           },
           stats: { ...s.stats, placed: s.stats.placed + 1 },
-          tutorialStep: typeId !== 'road' && s.tutorialStep < 2 ? 2 : s.tutorialStep,
+          xp: s.xp + 8,
         },
         true,
       )
@@ -697,15 +1083,287 @@ export const useGame = create<NavadharaStore>((set, get) => {
       audio.play('click')
     },
 
-    completeTutorial: () => set({ tutorialStep: 3 }),
+    completeTutorial: () =>
+      set({ tutorialStatus: 'completed', tutorialStep: TUTORIAL_STEPS.length - 1 }),
+
+    skipTutorial: () => {
+      set({ tutorialStatus: 'skipped', tutorialStep: TUTORIAL_STEPS.length - 1 })
+      addNotification('info', 'Tutorial skipped', 'You can replay the full guide any time from Help / Learning Centre.')
+      audio.play('click')
+    },
+
+    replayTutorial: () => {
+      set({
+        tutorialStatus: 'active',
+        tutorialStep: 0,
+        modal: null,
+        buildOpen: false,
+        selectedTypeId: null,
+        cameraMode: 'orbit',
+      })
+      audio.play('whoosh')
+    },
+
+    setTutorialStep: (step) =>
+      set({ tutorialStep: Math.max(0, Math.min(TUTORIAL_STEPS.length - 1, step)) }),
+
+    nextTutorialStep: () => {
+      const s = get()
+      if (s.tutorialStatus !== 'active') return
+      const idx = Math.min(s.tutorialStep, TUTORIAL_STEPS.length - 1)
+      const def = TUTORIAL_STEPS[idx]
+      if (def?.gated) {
+        const ok = def.completeWhen
+          ? def.completeWhen({
+              buildings: s.buildings,
+              derived: s.derived,
+              population: s.population,
+              stage: s.stage,
+              buildOpen: s.buildOpen,
+              panelTab: s.panelTab,
+              rightPanelOpen: s.rightPanelOpen,
+              modal: s.modal,
+              selectedTypeId: s.selectedTypeId,
+            })
+          : true
+        if (!ok) {
+          addNotification('info', 'One small thing first', 'Finish this step in the city — the guide will move on by itself. Or skip the tutorial below.')
+          return
+        }
+      }
+      if (idx >= TUTORIAL_STEPS.length - 1) {
+        get().completeTutorial()
+        return
+      }
+      set({ tutorialStep: advanceTutorialFor({}) === idx ? idx + 1 : idx })
+    },
+
+    prevTutorialStep: () => {
+      const s = get()
+      if (s.tutorialStatus !== 'active') return
+      set({ tutorialStep: Math.max(0, s.tutorialStep - 1) })
+    },
+
+    investigateIssue: (id) => {
+      const s = get()
+      const issue = s.issues.find((i) => i.id === id)
+      if (!issue || issue.status === 'resolved') return
+      set({
+        issues: s.issues.map((i) => (i.id === id ? { ...i, status: 'investigating' as const } : i)),
+      })
+      addNotification(
+        'info',
+        `Investigating · ${issue.title}`,
+        `Cause: ${issue.cause} Try: ${issue.suggestions.join(' · ')}`,
+      )
+      audio.play('click')
+    },
+
+    planIssueFix: (id) => {
+      const s = get()
+      const issue: CityIssue | undefined = s.issues.find((i) => i.id === id)
+      if (!issue) return
+      const fixDef = issue.fixTypeId ? getBuildingDef(issue.fixTypeId) : null
+      if (fixDef && fixDef.stage <= s.stage && !(fixDef.unlockLevel && levelForXp(s.xp) < fixDef.unlockLevel)) {
+        s.setRightPanelOpen(false)
+        get().startBuild(fixDef.id)
+        return
+      }
+      if (issue.fixCategory) s.setBuildCategory(issue.fixCategory)
+      s.setBuildOpen(true)
+      s.setRightPanelOpen(false)
+      addNotification(
+        'info',
+        `Planning a fix · ${issue.title}`,
+        fixDef
+          ? `${fixDef.name} unlocks at stage ${fixDef.stage}${fixDef.unlockLevel ? ` / planner level ${fixDef.unlockLevel}` : ''}. Browse ${issue.fixCategory ?? 'buildings'} for now.`
+          : (issue.suggestions[0] ?? 'See the City Overview for live coverage.'),
+      )
+    },
+
+    openConversation: (citizenId) => {
+      const s = get()
+      const citizen = s.citizens.find((c) => c.id === citizenId)
+      if (!citizen) return
+      const day = Math.floor(s.clock.totalHours / 24) + 1
+      const fulfilled = s.citizenRequests.filter(
+        (r) => r.citizenId === citizenId && r.status === 'fulfilled',
+      )
+      const citizenRequests =
+        fulfilled.length > 0
+          ? s.citizenRequests.map((r) =>
+              r.citizenId === citizenId && r.status === 'fulfilled'
+                ? { ...r, status: 'acknowledged' as const }
+                : r,
+            )
+          : s.citizenRequests
+      const relBoost = fulfilled.length ? 8 : 0
+      const bumped: CitizenProfile = {
+        ...citizen,
+        relationship: Math.min(100, Math.max(-100, citizen.relationship + relBoost)),
+        conversations: citizen.conversations + 1,
+        lastTalkedDay: day,
+      }
+      const citizens = s.citizens.map((c) => (c.id === citizenId ? bumped : c))
+      const mood = citizenMood(bumped, s.derived)
+      const festName = s.festival ? FESTIVAL_MAP[s.festival.id]?.name : undefined
+      const activity = s.citizenActivities[citizenId]
+      let greeting: string
+      if (fulfilled.length) {
+        greeting = `Namaste, ${s.avatar.name}. Remember my suggestion — “${fulfilled[fulfilled.length - 1].title}”? Done! The whole lane noticed. Thank you for listening.`
+      } else if (festName) {
+        greeting = `Namaste, ${s.avatar.name}! ${festName} has the streets buzzing — ${activity ? `I was ${activity}` : 'I was out enjoying it'}. What brings you out?`
+      } else if (bumped.conversations > 1 && bumped.topicsDiscussed.length) {
+        greeting = `Namaste again, ${s.avatar.name}. Good to see a familiar face — last time we got onto ${bumped.topicsDiscussed[bumped.topicsDiscussed.length - 1]}.`
+      } else if (mood === 'concerned' || mood === 'unhappy') {
+        greeting = `Oh — namaste, ${s.avatar.name}. It's ${citizen.name}. Times are a little tense on my side of the lane, I'll be honest.`
+      } else if (mood === 'enthusiastic' || mood === 'happy') {
+        greeting = `Namaste, ${s.avatar.name}! Lovely day to be out — ${activity ? `I was ${activity}` : 'the city feels alive today'}.`
+      } else {
+        greeting = `Namaste. I'm ${citizen.name} — ${activity ? `you caught me ${activity}` : 'just out for my rounds'} in the ${citizen.neighbourhood}.`
+      }
+      set({
+        citizens,
+        citizenRequests,
+        conversation: { citizenId, messages: [{ role: 'citizen', text: greeting }] },
+        conversationBusy: false,
+      })
+      audio.play('click')
+    },
+
+    closeConversation: () => set({ conversation: null, conversationBusy: false }),
+
+    sendChatMessage: async (text) => {
+      const s = get()
+      const conv = s.conversation
+      const citizen = s.citizens.find((c) => c.id === conv?.citizenId)
+      const clean = text.trim().slice(0, 500)
+      if (!conv || !citizen || !clean || s.conversationBusy) return
+      const day = Math.floor(s.clock.totalHours / 24) + 1
+      const playerMsg: ChatMessage = { role: 'player', text: clean }
+      const history = [...conv.messages, playerMsg]
+      set({ conversation: { citizenId: citizen.id, messages: history }, conversationBusy: true })
+
+      const ctx: DialogueCityCtx = {
+        derived: s.derived,
+        population: s.population,
+        stage: s.stage,
+        playerName: s.avatar.name,
+        festivalName: s.festival ? FESTIVAL_MAP[s.festival.id]?.name : undefined,
+        activeIssues: s.issues
+          .filter((i) => i.status !== 'resolved')
+          .slice(0, 6)
+          .map((i) => ({ title: i.title, severity: i.severity, area: i.area })),
+        recentMilestones: s.timeline.slice(-3).map((t) => t.title).reverse(),
+        weather: s.weather,
+      }
+      const reqCtx = { derived: s.derived, buildings: s.buildings, population: s.population }
+      const openCheckIds = new Set(
+        s.citizenRequests
+          .filter((r) => r.status === 'offered' || r.status === 'accepted' || r.status === 'saved')
+          .map((r) => r.checkId),
+      )
+
+      let replyText: string | null = null
+      let topics: string[] = detectTopics(clean)
+      let delta = 1
+      let requestDef: RequestDef | null = null
+      let source: 'ai' | 'simulated' = 'simulated'
+
+      if (s.settings.aiEndpoint.trim()) {
+        replyText = await fetchAiReply({ settings: s.settings, citizen, history, ctx })
+        if (replyText) source = 'ai'
+      }
+      if (!replyText) {
+        const sim = generateReply(citizen, history, clean, ctx, reqCtx, openCheckIds)
+        replyText = sim.text
+        topics = sim.topics
+        delta = sim.relationshipDelta
+        requestDef = sim.requestDef
+        source = 'simulated'
+      }
+      if (/\b(thank|namaste|please|shukriya)\b/i.test(clean)) delta += 1
+
+      const fresh = get()
+      const current = fresh.citizens.find((c) => c.id === citizen.id) ?? citizen
+      const newTopics = [...new Set([...current.topicsDiscussed, ...topics])].slice(-10)
+      const dayMemories = topics.map((t) => `Discussed ${t} (Day ${day})`)
+      const memories = [
+        ...current.memories.filter((m) => !topics.some((t) => m.startsWith(`Discussed ${t} `))),
+        ...dayMemories,
+      ].slice(-8)
+      let citizenRequests = fresh.citizenRequests
+      if (requestDef) {
+        const def = requestDef
+        if (!citizenRequests.some((r) => r.citizenId === citizen.id && r.checkId === def.checkId && r.status !== 'dismissed' && r.status !== 'acknowledged')) {
+          citizenRequests = [
+            ...citizenRequests,
+            makeRequest(def, current, reqCtx, day),
+          ]
+          addNotification('info', `A suggestion from ${current.name}`, def.title)
+        }
+      }
+      const updated: CitizenProfile = {
+        ...current,
+        relationship: Math.min(100, Math.max(-100, current.relationship + delta)),
+        topicsDiscussed: newTopics,
+        memories,
+        lastTalkedDay: day,
+      }
+      const convNow = get().conversation
+      set({
+        citizens: get().citizens.map((c) => (c.id === citizen.id ? updated : c)),
+        citizenRequests,
+        conversation: convNow
+          ? {
+              citizenId: citizen.id,
+              messages: [...convNow.messages, { role: 'citizen' as const, text: replyText ?? '', source }],
+            }
+          : null,
+        conversationBusy: false,
+      })
+      audio.play('notify')
+    },
+
+    respondToRequest: (id, action) => {
+      const s = get()
+      const req = s.citizenRequests.find((r) => r.id === id)
+      if (!req) return
+      const status = action === 'accept' ? 'accepted' : action === 'save' ? 'saved' : 'dismissed'
+      const relDelta = action === 'accept' ? 5 : action === 'save' ? 1 : -3
+      set({
+        citizenRequests: s.citizenRequests.map((r) => (r.id === id ? { ...r, status: status as CitizenRequest['status'] } : r)),
+        citizens: s.citizens.map((c) =>
+          c.id === req.citizenId
+            ? { ...c, relationship: Math.min(100, Math.max(-100, c.relationship + relDelta)) }
+            : c,
+        ),
+        xp: action === 'accept' ? s.xp + 10 : s.xp,
+      })
+      if (status === 'accepted') {
+        addNotification('success', `Suggestion accepted · ${req.title}`, `${req.citizenName} will notice when it's done. Track it in the Citizens panel. +10 XP`)
+      } else if (status === 'saved') {
+        addNotification('info', `Saved for later · ${req.title}`, `${req.citizenName}'s suggestion is parked — it will still count when conditions improve.`)
+      }
+      audio.play('click')
+    },
 
     setPanelTab: (tab, open = true) =>
-      set({ panelTab: tab, rightPanelOpen: open, selectedBuildingId: null }),
+      set({
+        panelTab: tab,
+        rightPanelOpen: open,
+        selectedBuildingId: null,
+        tutorialStep: open ? advanceTutorialFor({ panelTab: tab, rightPanelOpen: true }) : get().tutorialStep,
+      }),
 
     setRightPanelOpen: (open) => set({ rightPanelOpen: open }),
 
     openModal: (modal) => {
-      set({ modal, buildOpen: modal === 'manage' ? false : get().buildOpen })
+      set({
+        modal,
+        buildOpen: modal === 'manage' ? false : get().buildOpen,
+        tutorialStep: advanceTutorialFor({ modal }),
+      })
       audio.play('click')
     },
 
@@ -738,38 +1396,14 @@ export const useGame = create<NavadharaStore>((set, get) => {
         tech: s.resources.tech + derived.techGen / 12,
       }
       let notifications = s.notifications
-      let alertCooldowns = s.alertCooldowns
+      const alertCooldowns = s.alertCooldowns
       const now = Date.now()
-      const alert = (key: string, title: string, body: string) => {
-        if (now - (alertCooldowns[key] ?? 0) > 60000) {
-          alertCooldowns = { ...alertCooldowns, [key]: now }
-          notifications = capNotifications([
-            ...notifications,
-            { id: uid(), kind: 'warning', title, body, time: now },
-          ])
-        }
-      }
-      if (derived.energyCoverage < 0.9 && derived.energyUse > 0)
-        alert('energy', 'Power deficit', 'The grid is strained. Add solar, fusion or upgrade power production.')
-      if (derived.waterCoverage < 0.9)
-        alert('water', 'Water shortage', 'Residents are running dry. Build or upgrade a Jal Shakti plant.')
-      if (derived.happiness < 40) alert('happy', 'Citizens are uneasy', 'Improve services, parks and employment.')
 
       let festival = s.festival
       let weather = s.weather
       let nextWeatherAt = s.nextWeatherAt
       if (festival && s.clock.totalHours >= festival.endsAtHours) {
-        festival = null
-        notifications = capNotifications([
-          ...notifications,
-          {
-            id: uid(),
-            kind: 'info',
-            title: 'Celebration concludes',
-            body: 'The lights dim, but the city remembers.',
-            time: now,
-          },
-        ])
+        festival = null /* the commit path pays out the celebration bonus */
       }
       if (s.settings.autoWeather && s.clock.totalHours >= nextWeatherAt) {
         weather = chooseWeather(weather, s.clock.totalHours)
@@ -787,8 +1421,9 @@ export const useGame = create<NavadharaStore>((set, get) => {
           ])
       }
       if (!festival && s.stage >= 2 && Math.random() < 0.014) {
-        const f = FESTIVALS[Math.floor(Math.random() * FESTIVALS.length)]
-        festival = { id: f.id, endsAtHours: s.clock.totalHours + FESTIVAL_DURATION_HOURS }
+        const pool = HOSTABLE_FESTIVALS.filter((f) => !f.unlockLevel || levelForXp(s.xp) >= f.unlockLevel)
+        const f = pool[Math.floor(Math.random() * pool.length)]
+        festival = { id: f.id, endsAtHours: s.clock.totalHours + festivalDuration(f.id), source: 'random' }
         notifications = capNotifications([
           ...notifications,
           {
@@ -802,6 +1437,91 @@ export const useGame = create<NavadharaStore>((set, get) => {
         audio.play('festival')
       }
 
+      /* ── living-city layer: random events, citizen voices, contextual tips ── */
+      const hours = s.clock.totalHours
+      const cityCtx: CitySignalContext = {
+        derived,
+        population,
+        buildings: s.buildings,
+        resources,
+        stage: s.stage,
+        clockHours: hours,
+        weather,
+        festivalActive: !!festival && hours < festival.endsAtHours,
+      }
+      let xpBonus = 0
+      let eventCooldowns = { ...s.eventCooldowns }
+      let feedbackList = s.feedback
+      let feedbackCooldowns = { ...s.feedbackCooldowns }
+      let seenTips = s.seenTips
+      let statsLocal = { ...s.stats }
+
+      if (hours - (eventCooldowns['_global'] ?? -999) >= 5 && Math.random() < 0.035) {
+        const eligible = eligibleEvents(cityCtx, eventCooldowns)
+        if (eligible.length) {
+          const ev = eligible[Math.floor(Math.random() * eligible.length)]
+          const fx = ev.effect(cityCtx)
+          resources = {
+            credits: Math.max(0, resources.credits + fx.credits),
+            materials: Math.max(0, resources.materials + fx.materials),
+            tech: Math.max(0, resources.tech + fx.tech),
+          }
+          xpBonus += fx.xp
+          eventCooldowns = { ...eventCooldowns, [ev.id]: hours, _global: hours }
+          statsLocal = { ...statsLocal, eventsSeen: statsLocal.eventsSeen + 1 }
+          const bits = [
+            fx.credits ? `${fx.credits > 0 ? '+' : ''}₹${fx.credits}` : '',
+            fx.materials ? `${fx.materials > 0 ? '+' : ''}${fx.materials} mats` : '',
+            fx.tech ? `+${fx.tech} TP` : '',
+            fx.xp ? `+${fx.xp} XP` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          notifications = capNotifications([
+            ...notifications,
+            {
+              id: uid(),
+              kind: ev.tone === 'challenging' ? 'warning' : ev.tone === 'positive' ? 'success' : 'event',
+              title: `City event · ${ev.title}`,
+              body: `${ev.body(cityCtx)}${bits ? ` (${bits})` : ''}`,
+              time: now,
+            },
+          ])
+          if (ev.tone === 'positive') audio.play('notify')
+        }
+      }
+
+      if (hours - (feedbackCooldowns['_global'] ?? -999) >= 3 && Math.random() < 0.5) {
+        const tpl = pickFeedback(cityCtx, feedbackCooldowns)
+        if (tpl) {
+          const entry: CitizenFeedback = { id: uid('fb'), ...feedbackFromTemplate(tpl, cityCtx) }
+          feedbackList = [entry, ...feedbackList].slice(0, 40)
+          feedbackCooldowns = { ...feedbackCooldowns, [tpl.key]: hours, _global: hours }
+          statsLocal = { ...statsLocal, feedbackReceived: statsLocal.feedbackReceived + 1 }
+          if (entry.sentiment === 'complaint') {
+            notifications = capNotifications([
+              ...notifications,
+              {
+                id: uid(),
+                kind: 'info',
+                title: `Citizen voice · ${entry.who}`,
+                body: entry.text,
+                time: now,
+              },
+            ])
+          }
+        }
+      }
+
+      const tip = TIPS.find((t) => !seenTips.includes(t.id) && t.when(cityCtx))
+      if (tip) {
+        seenTips = [...seenTips, tip.id]
+        notifications = capNotifications([
+          ...notifications,
+          { id: uid(), kind: 'info', title: tip.title, body: tip.body, time: now },
+        ])
+      }
+
       commit(
         {
           population,
@@ -811,7 +1531,12 @@ export const useGame = create<NavadharaStore>((set, get) => {
           nextWeatherAt,
           notifications,
           alertCooldowns,
-          tutorialStep: s.tutorialStep,
+          xp: s.xp + xpBonus,
+          eventCooldowns,
+          feedback: feedbackList,
+          feedbackCooldowns,
+          seenTips,
+          stats: statsLocal,
         },
         true,
       )
@@ -825,18 +1550,8 @@ export const useGame = create<NavadharaStore>((set, get) => {
       let notifications = s.notifications
       let changed = false
       if (festival && totalHours >= festival.endsAtHours) {
-        festival = null
+        festival = null /* commit() pays out the celebration bonus */
         changed = true
-        notifications = capNotifications([
-          ...notifications,
-          {
-            id: uid(),
-            kind: 'info',
-            title: 'Celebration concludes',
-            body: 'The festival lights fade into the night.',
-            time: Date.now(),
-          },
-        ])
       }
       set({
         clock: { ...s.clock, totalHours },
@@ -864,15 +1579,19 @@ export const useGame = create<NavadharaStore>((set, get) => {
       const s = get()
       const f = FESTIVAL_MAP[id]
       if (!f) return { ok: false, reason: 'Unknown festival' }
+      if (f.milestoneOnly) return { ok: false, reason: "The Founder's Festival arrives by milestone, not by booking" }
+      if (f.unlockLevel && levelForXp(s.xp) < f.unlockLevel)
+        return { ok: false, reason: `Unlocks at planner level ${f.unlockLevel}` }
       if (s.festival && s.clock.totalHours < s.festival.endsAtHours)
         return { ok: false, reason: 'A festival is already underway' }
       if (s.resources.credits < f.cost) return { ok: false, reason: `Need ₹${f.cost}` }
-      const festival = { id, endsAtHours: s.clock.totalHours + FESTIVAL_DURATION_HOURS }
+      const festival = { id, endsAtHours: s.clock.totalHours + festivalDuration(id), source: 'hosted' as const }
       commit({
         festival,
         resources: { ...s.resources, credits: s.resources.credits - f.cost },
         stats: { ...s.stats, festivalsHosted: s.stats.festivalsHosted + 1 },
         weather: id === 'monsoon' ? 'rain' : s.weather,
+        xp: s.xp + 40,
       })
       addNotification(
         'event',

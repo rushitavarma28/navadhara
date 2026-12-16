@@ -1,11 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useGame } from '../game/store'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useGame, type PanelTab } from '../game/store'
 import type { Notification, PlacedBuilding } from '../game/types'
 import { CATEGORY_META } from '../game/constants'
 import { dayOf, formatClock, isNight } from '../game/sim'
 import { getBuildingDef, footprintOf } from '../game/catalog'
 import { FESTIVAL_MAP } from '../game/festivals'
 import { GRID } from '../game/constants'
+import { TUTORIAL_STEPS, type TutorialActionId, type TutorialContext } from '../game/tutorial'
+import { missionsForStage, missionProgress } from '../game/missions'
+import { levelProgress } from '../game/progression'
+import { activeIssues, criticalIssueCount } from '../game/issues'
+import { citizenMood, moodLabel } from '../game/npc'
+import { useMissionContext } from './RightPanel'
 import { Icon, compact, formatNum, pct, type IconName } from './common'
 
 const WEATHER_LABEL = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Monsoon rain' }
@@ -54,8 +60,10 @@ export function GameHud() {
         onReset={resetView}
       />
       <div className="hud-bottom-left">
+        <ObjectiveTracker />
         <TutorialCard />
       </div>
+      <FestivalBanner />
       <NearbyPrompt />
       <Minimap />
       <ToastStack />
@@ -225,13 +233,13 @@ function ActionRail({
 }: {
   buildOpen: boolean
   cameraMode: 'orbit' | 'avatar'
-  tab: 'missions' | 'events' | 'alerts'
+  tab: PanelTab
   rightOpen: boolean
   onBuild: () => void
   onCity: () => void
   onResearch: () => void
   onAvatar: () => void
-  onTab: (t: 'missions' | 'events' | 'alerts') => void
+  onTab: (t: PanelTab) => void
   onSettings: () => void
   onSave: () => void
   onHelp: () => void
@@ -240,6 +248,8 @@ function ActionRail({
   onReset: () => void
 }) {
   const unread = useGame((s) => s.notifications.length)
+  const crit = useGame((s) => criticalIssueCount(s.issues))
+  const act = useGame((s) => activeIssues(s.issues).length)
   return (
     <div className="action-rail glass">
       <RailBtn icon="build" label="Build" active={buildOpen} onClick={onBuild} highlight />
@@ -247,9 +257,16 @@ function ActionRail({
       <div className="rail-sep" />
       <RailBtn
         icon="missions"
-        label="Missions"
+        label="Objectives"
         active={rightOpen && tab === 'missions'}
         onClick={() => onTab('missions')}
+      />
+      <RailBtn
+        icon="alerts"
+        label="Issues"
+        active={rightOpen && tab === 'issues'}
+        badge={crit > 0 ? crit : act > 0 ? act : undefined}
+        onClick={() => onTab('issues')}
       />
       <RailBtn
         icon="events"
@@ -258,7 +275,7 @@ function ActionRail({
         onClick={() => onTab('events')}
       />
       <RailBtn
-        icon="alerts"
+        icon="bell"
         label="Alerts"
         active={rightOpen && tab === 'alerts'}
         badge={unread > 0 ? unread : undefined}
@@ -316,51 +333,182 @@ function RailBtn({
 /* ─────────────────────────────────── tutorial ──────────────────────────────── */
 
 function TutorialCard() {
-  const step = useGame((s) => s.tutorialStep)
-  const setBuildOpen = useGame((s) => s.setBuildOpen)
-  const setPanelTab = useGame((s) => s.setPanelTab)
-  const completeTutorial = useGame((s) => s.completeTutorial)
+  const stepIdx = useGame((s) => s.tutorialStep)
+  const status = useGame((s) => s.tutorialStatus)
+  const buildings = useGame((s) => s.buildings)
+  const derived = useGame((s) => s.derived)
+  const population = useGame((s) => s.population)
+  const stage = useGame((s) => s.stage)
+  const buildOpen = useGame((s) => s.buildOpen)
+  const panelTab = useGame((s) => s.panelTab)
+  const rightPanelOpen = useGame((s) => s.rightPanelOpen)
+  const selectedTypeId = useGame((s) => s.selectedTypeId)
   const modal = useGame((s) => s.modal)
   const cameraMode = useGame((s) => s.cameraMode)
-  if (step >= 3 || modal || cameraMode === 'avatar') return null
+  const skipTutorial = useGame((s) => s.skipTutorial)
+  const completeTutorial = useGame((s) => s.completeTutorial)
+  const nextTutorialStep = useGame((s) => s.nextTutorialStep)
+  const prevTutorialStep = useGame((s) => s.prevTutorialStep)
+  const setBuildOpen = useGame((s) => s.setBuildOpen)
+  const setPanelTab = useGame((s) => s.setPanelTab)
+  const startBuild = useGame((s) => s.startBuild)
+  const openModal = useGame((s) => s.openModal)
 
-  if (step <= 0) {
-    return (
-      <div className="tutorial glass">
-        <div className="tutorial-step">GUIDE · 01</div>
-        <h3>Welcome to Navadhara, Chief Planner.</h3>
-        <p>Open the build menu and place your first residential block. Homes bring citizens; citizens bring life.</p>
-        <div className="tutorial-actions">
-          <button className="btn primary small" onClick={() => setBuildOpen(true)}>
-            <Icon name="build" size={14} /> Open Build Menu
-          </button>
-          <button className="btn subtle small" onClick={completeTutorial}>Skip guide</button>
-        </div>
-      </div>
-    )
+  if (status !== 'active' || modal || cameraMode === 'avatar') return null
+  const step = TUTORIAL_STEPS[Math.min(stepIdx, TUTORIAL_STEPS.length - 1)]
+  if (!step) return null
+  const isLast = stepIdx >= TUTORIAL_STEPS.length - 1
+  const ctx: TutorialContext = {
+    buildings,
+    derived,
+    population,
+    stage,
+    buildOpen,
+    panelTab,
+    rightPanelOpen,
+    modal,
+    selectedTypeId,
   }
-  if (step === 1) {
-    return (
-      <div className="tutorial glass">
-        <div className="tutorial-step">GUIDE · 02</div>
-        <h3>Choose a building, then click the ground.</h3>
-        <p>Rotate with <kbd>R</kbd>. Red means blocked or unaffordable — green means ready to place.</p>
-        <div className="tutorial-actions">
-          <button className="btn primary small" onClick={completeTutorial}>Got it</button>
-        </div>
-      </div>
-    )
+  const gatedDone = !step.gated || !step.completeWhen || step.completeWhen(ctx)
+
+  const runAction = (a: TutorialActionId) => {
+    if (a === 'openBuild') setBuildOpen(true)
+    else if (a === 'startApartment') startBuild('apartment')
+    else if (a === 'startRoad') startBuild('road')
+    else if (a === 'startWater') startBuild('waterplant')
+    else if (a === 'startSolar') startBuild('solar')
+    else if (a === 'startPark') startBuild('park')
+    else if (a === 'openMissions') setPanelTab('missions', true)
+    else if (a === 'openIssues') setPanelTab('issues', true)
+    else if (a === 'openCity') openModal('city')
+    else if (a === 'openEvents') setPanelTab('events', true)
+    else if (a === 'finish') completeTutorial()
   }
+
   return (
-    <div className="tutorial glass">
-      <div className="tutorial-step">GUIDE · 03</div>
-      <h3>Your city is growing.</h3>
-      <p>Track stage missions, host festivals and keep power and water above demand. Every mission pays out.</p>
-      <div className="tutorial-actions">
-        <button className="btn primary small" onClick={() => setPanelTab('missions', true)}>
-          <Icon name="missions" size={14} /> View Missions
+    <div className="tutorial glass" key={step.id}>
+      <div className="tutorial-toprow">
+        <div className="tutorial-step">
+          GUIDE · {String(stepIdx + 1).padStart(2, '0')} / {String(TUTORIAL_STEPS.length).padStart(2, '0')}
+        </div>
+        <button className="tutorial-skip" onClick={skipTutorial} title="Skip the tutorial — replay it any time from Help / Learning Centre">
+          Skip tutorial
         </button>
-        <button className="btn subtle small" onClick={completeTutorial}>Done</button>
+      </div>
+      <h3>{step.title}</h3>
+      <div className="tutorial-hindi">{step.hindi}</div>
+      <p>{step.body}</p>
+      {step.gated && !gatedDone && (
+        <div className="tutorial-wait">Do this step in the city — the guide will move on by itself.</div>
+      )}
+      <div className="tutorial-progress">
+        {TUTORIAL_STEPS.map((s, i) => (
+          <span key={s.id} className={`${i < stepIdx ? 'done' : ''} ${i === stepIdx ? 'now' : ''}`} />
+        ))}
+      </div>
+      <div className="tutorial-actions">
+        {stepIdx > 0 && (
+          <button className="btn subtle small" onClick={prevTutorialStep}>
+            Previous
+          </button>
+        )}
+        {step.action && (
+          <button className="btn primary small" onClick={() => runAction(step.action!)}>
+            <Icon name="build" size={14} /> {step.actionLabel ?? 'Continue'}
+          </button>
+        )}
+        {!isLast ? (
+          <button className="btn primary small" disabled={step.gated && !gatedDone} onClick={nextTutorialStep}>
+            Next <Icon name="arrow" size={13} />
+          </button>
+        ) : (
+          <button className="btn primary small" onClick={completeTutorial}>
+            <Icon name="check" size={14} /> Begin Planning
+          </button>
+        )}
+        <button className="btn subtle small" onClick={skipTutorial}>Skip guide</button>
+      </div>
+    </div>
+  )
+}
+
+/* ─────────────────────────── objective tracker ────────────────────────── */
+
+function ObjectiveTracker() {
+  const ctx = useMissionContext()
+  const stage = useGame((s) => s.stage)
+  const completed = useGame((s) => s.completedMissions)
+  const xp = useGame((s) => s.xp)
+  const setPanelTab = useGame((s) => s.setPanelTab)
+  const crit = useGame((s) => criticalIssueCount(s.issues))
+  const act = useGame((s) => activeIssues(s.issues).length)
+  const modal = useGame((s) => s.modal)
+  const cameraMode = useGame((s) => s.cameraMode)
+  const prog = levelProgress(xp)
+  const next = missionsForStage(stage).find((m) => !completed.includes(m.id))
+  if (modal || cameraMode === 'avatar') return null
+
+  return (
+    <div className="tracker-stack">
+      {crit > 0 && (
+        <button className="tracker-crit" onClick={() => setPanelTab('issues', true)}>
+          <Icon name="alerts" size={13} /> {crit} critical {crit === 1 ? 'issue' : 'issues'} need attention
+        </button>
+      )}
+      <button className="tracker glass" onClick={() => setPanelTab('missions', true)}>
+        <div className="tracker-top">
+          <span className="tracker-label">
+            <Icon name="missions" size={12} /> NEXT OBJECTIVE · STAGE {stage}
+          </span>
+          <span className="tracker-level">Planner Lv {prog.level}</span>
+        </div>
+        {next ? (
+          <>
+            <div className="tracker-title">{next.title}</div>
+            <div className="tracker-bar">
+              <span style={{ width: `${missionProgress(next, ctx).ratio * 100}%` }} />
+            </div>
+          </>
+        ) : (
+          <div className="tracker-title">Stage complete — open the panel for what’s next</div>
+        )}
+        <div className="tracker-meta">
+          <span>{act} active {act === 1 ? 'issue' : 'issues'}</span>
+          <span>{formatNum(xp)} XP · Lv {prog.level}</span>
+        </div>
+      </button>
+    </div>
+  )
+}
+
+/* ─────────────────────────── festival banner ──────────────────────────── */
+
+function FestivalBanner() {
+  const festival = useGame((s) => s.festival)
+  const clock = useGame((s) => s.clock)
+  const setPanelTab = useGame((s) => s.setPanelTab)
+  const modal = useGame((s) => s.modal)
+  const [dismissed, setDismissed] = useState<string>('')
+  const def = festival ? FESTIVAL_MAP[festival.id] : null
+  const key = festival ? `${festival.id}-${festival.endsAtHours}` : ''
+  if (!festival || !def || modal || dismissed === key) return null
+  const remaining = Math.max(0, festival.endsAtHours - clock.totalHours)
+  const isFounders = def.id === 'founders'
+  return (
+    <div className={`festival-banner glass ${isFounders ? 'founders' : ''}`} style={{ '--fest': def.neon } as CSSProperties}>
+      <div className="festival-banner-glow" />
+      <div className="festival-banner-body">
+        <div className="festival-banner-eyebrow">
+          <Icon name="events" size={12} /> {isFounders ? 'MILESTONE CELEBRATION' : 'NOW CELEBRATING'} · {remaining.toFixed(1)}h left
+        </div>
+        <h3>{def.name} <span>{def.hindi}</span></h3>
+        <p>{isFounders ? 'Every founding objective is complete. Marigold torans, brass lamps and dhol drums fill the streets.' : def.subtitle}</p>
+      </div>
+      <div className="festival-banner-actions">
+        <button className="btn primary small" onClick={() => setPanelTab('events', true)}>Festival panel</button>
+        <button className="icon-btn small" onClick={() => setDismissed(key)} title="Dismiss">
+          <Icon name="close" size={14} />
+        </button>
       </div>
     </div>
   )
@@ -371,11 +519,17 @@ function TutorialCard() {
 function NearbyPrompt() {
   const nearby = useGame((s) => s.nearbyBuildingId)
   const nearbyStall = useGame((s) => s.nearbyStall)
+  const nearbyCitizenId = useGame((s) => s.nearbyCitizenId)
+  const citizen = useGame((s) => s.citizens.find((c) => c.id === s.nearbyCitizenId))
+  const activity = useGame((s) => (s.nearbyCitizenId ? s.citizenActivities[s.nearbyCitizenId] : undefined))
+  const conversationOpen = useGame((s) => !!s.conversation)
   const buildings = useGame((s) => s.buildings)
   const cameraMode = useGame((s) => s.cameraMode)
   const modal = useGame((s) => s.modal)
   const visit = useGame((s) => s.visitBuilding)
   const eatAtStall = useGame((s) => s.eatAtStall)
+  const openConversation = useGame((s) => s.openConversation)
+  const derived = useGame((s) => s.derived)
   const b = nearby ? buildings.find((x) => x.id === nearby) : null
   const def = b ? getBuildingDef(b.typeId) : null
 
@@ -385,14 +539,32 @@ function NearbyPrompt() {
       const el = document.activeElement as HTMLElement | null
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
       const s = useGame.getState()
-      if (s.nearbyBuildingId) s.visitBuilding(s.nearbyBuildingId)
+      if (s.conversation) return
+      if (s.nearbyCitizenId) s.openConversation(s.nearbyCitizenId)
+      else if (s.nearbyBuildingId) s.visitBuilding(s.nearbyBuildingId)
       else if (s.nearbyStall) s.eatAtStall()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  if (cameraMode !== 'avatar' || modal) return null
+  if (cameraMode !== 'avatar' || modal || conversationOpen) return null
+
+  if (citizen) {
+    const mood = citizenMood(citizen, derived)
+    return (
+      <div className="nearby glass citizen-prompt">
+        <div className="nearby-icon"><Icon name="chat" size={18} /></div>
+        <div className="nearby-body">
+          <div className="nearby-title">{citizen.name} <span>{citizen.occupation.toUpperCase()}</span></div>
+          <div className="nearby-sub">
+            {moodLabel(mood)} · {activity ?? 'out and about'} · press <kbd>E</kbd> to talk
+          </div>
+        </div>
+        <button className="btn primary small" onClick={() => openConversation(citizen.id)}>Talk</button>
+      </div>
+    )
+  }
 
   if (!b || !def) {
     if (!nearbyStall) return null

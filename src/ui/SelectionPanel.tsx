@@ -25,6 +25,16 @@ export function SelectionPanel() {
   const refundCredits = Math.round(def.costCredits * 0.28 * b.tier)
   const refundMaterials = Math.round(def.costMaterials * 0.3 * b.tier)
   const stats = Object.entries(def.stats).filter(([, v]) => typeof v === 'number' && v !== 0)
+  const startBuild = useGame((s) => s.startBuild)
+  const connected = (() => {
+    if (isRoad) return true
+    const roadCells = new Set(buildings.filter((x) => x.typeId === 'road').map((x) => `${x.x},${x.z}`))
+    const [bw, bd] = def.footprint
+    for (let dx = -1; dx <= bw; dx++)
+      for (let dz = -1; dz <= bd; dz++)
+        if (roadCells.has(`${b.x + dx},${b.z + dz}`)) return true
+    return false
+  })()
 
   const statLabel: Record<string, string> = {
     income: 'Income',
@@ -60,6 +70,20 @@ export function SelectionPanel() {
         <span><Icon name="city" size={12} /> Stage {def.stage}</span>
         <span><Icon name="star" size={12} /> {def.tierNames?.[b.tier - 1] ?? def.name}</span>
       </div>
+
+      {!isRoad && (
+        <div className={`sel-connect ${connected ? 'ok' : 'bad'}`}>
+          <span>
+            <Icon name={connected ? 'check' : 'alerts'} size={13} />
+            {connected ? 'Road-connected — this building serves the city.' : 'No road contact — services and visitors cannot reach it well.'}
+          </span>
+          {!connected && (
+            <button className="btn subtle tiny" onClick={() => startBuild('road')}>
+              <Icon name="build" size={12} /> Plan a road
+            </button>
+          )}
+        </div>
+      )}
 
       {stats.length > 0 && (
         <div className="sel-stats">

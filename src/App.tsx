@@ -15,6 +15,7 @@ import { GameHud } from './ui/GameHud'
 import { BuildMenu } from './ui/BuildMenu'
 import { RightPanel } from './ui/RightPanel'
 import { SelectionPanel } from './ui/SelectionPanel'
+import { ConversationPanel } from './ui/ConversationPanel'
 import { ModalLayer } from './ui/Modals'
 
 function qualityDpr(g: 'low' | 'medium' | 'high'): [number, number] {
@@ -146,6 +147,7 @@ export default function App() {
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
       if (e.code === 'Escape') {
         if (s.modal) s.closeModal()
+        else if (s.conversation) s.closeConversation()
         else if (s.screen === 'game') {
           if (s.selectedTypeId) s.cancelBuild()
           else if (s.selectedBuildingId) s.selectBuilding(null)
@@ -166,6 +168,16 @@ export default function App() {
       if (e.code === 'KeyM') {
         if (s.rightPanelOpen && s.panelTab === 'missions') s.setRightPanelOpen(false)
         else s.setPanelTab('missions', true)
+        e.preventDefault()
+      }
+      if (e.code === 'KeyI') {
+        if (s.rightPanelOpen && s.panelTab === 'issues') s.setRightPanelOpen(false)
+        else s.setPanelTab('issues', true)
+        e.preventDefault()
+      }
+      if (e.code === 'KeyT') {
+        if (s.rightPanelOpen && s.panelTab === 'timeline') s.setRightPanelOpen(false)
+        else s.setPanelTab('timeline', true)
         e.preventDefault()
       }
       if (e.code === 'KeyP') {
@@ -189,6 +201,7 @@ export default function App() {
           <BuildMenu />
           <RightPanel />
           <SelectionPanel />
+          <ConversationPanel />
         </>
       )}
       <ModalLayer />

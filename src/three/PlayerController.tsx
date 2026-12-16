@@ -192,7 +192,7 @@ export function PlayerController() {
 
     let ix = 0
     let iz = 0
-    if (active) {
+    if (active && !gs.conversation) {
       if (keys.current.KeyW || keys.current.ArrowUp) iz += 1
       if (keys.current.KeyS || keys.current.ArrowDown) iz -= 1
       if (keys.current.KeyA || keys.current.ArrowLeft) ix -= 1

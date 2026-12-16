@@ -2,6 +2,8 @@ import type { CSSProperties } from 'react'
 import { useGame } from '../game/store'
 import { BUILDING_LIST, CATEGORY_ORDER, getBuildingDef } from '../game/catalog'
 import { CATEGORY_META, STAGES } from '../game/constants'
+import { CATEGORY_GUIDES } from '../game/tutorial'
+import { levelForXp } from '../game/progression'
 import type { BuildingCategory } from '../game/types'
 import { Icon, formatNum } from './common'
 
@@ -19,6 +21,8 @@ export function BuildMenu() {
   const cancelBuild = useGame((s) => s.cancelBuild)
   const setBuildOpen = useGame((s) => s.setBuildOpen)
   const openModal = useGame((s) => s.openModal)
+  const xp = useGame((s) => s.xp)
+  const level = levelForXp(xp)
 
   if (!open) return null
   const defs = BUILDING_LIST.filter((d) => d.category === category)
@@ -61,7 +65,7 @@ export function BuildMenu() {
 
       <div className="build-list">
         {defs.map((d) => {
-          const locked = d.stage > stage
+          const locked = d.stage > stage || (d.unlockLevel !== undefined && level < d.unlockLevel)
           const afford = resources.credits >= d.costCredits && resources.materials >= d.costMaterials
           const active = selectedTypeId === d.id
           return (
@@ -96,7 +100,7 @@ export function BuildMenu() {
               {locked ? (
                 <span className="build-lock">
                   <Icon name="lock" size={13} />
-                  <span>Stage {d.stage}</span>
+                  <span>{d.unlockLevel && level < d.unlockLevel ? `Lv ${d.unlockLevel}` : `Stage ${d.stage}`}</span>
                 </span>
               ) : !afford ? (
                 <span className="build-short">Short</span>
@@ -122,6 +126,10 @@ export function BuildMenu() {
                     : ghost.reason || 'Cannot place here'
                   : 'Hover the city grid to preview · click to place'}
               </div>
+              <div className="build-place-guide">
+                {selected.desc} Best placed: {CATEGORY_GUIDES[selected.category].place}
+                {selected.needsRoad ? ' · Keep it touching a road.' : ''}
+              </div>
             </div>
             <div className="build-actions">
               <button className="btn subtle small" onClick={() => setBuildRotation(rotation + 1)}>
@@ -134,8 +142,8 @@ export function BuildMenu() {
           </>
         ) : (
           <div className="build-tip">
-            <span className="stage-pill">STAGE {stage} · {STAGES[stage - 1]?.name}</span>
-            <span>Select a building, then click a free cell. Roads cost almost nothing — connectivity boosts the city.</span>
+            <span className="stage-pill">STAGE {stage} · {STAGES[stage - 1]?.name} · LV {level}</span>
+            <span>Select a building, then click a free cell. {CATEGORY_GUIDES[category].why} Placement: {CATEGORY_GUIDES[category].place}</span>
           </div>
         )}
       </div>

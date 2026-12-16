@@ -14,6 +14,7 @@ import type {
   Weather,
 } from './types'
 import { researchEffects } from './research'
+import { citizensForPopulation, ensureCitizens } from './npc'
 
 export const DEFAULT_AVATAR: GameSave['avatar'] = {
   name: 'Aarohi',
@@ -259,11 +260,13 @@ export function createStarterBuildings(): PlacedBuilding[] {
 }
 
 export function createNewSave(): GameSave {
+  const seedBuildings = createStarterBuildings()
+  const createdAt = Date.now()
   return {
-    version: 2,
-    createdAt: Date.now(),
+    version: 3,
+    createdAt,
     lastPlayed: Date.now(),
-    buildings: createStarterBuildings(),
+    buildings: seedBuildings,
     resources: { credits: 4200, materials: 400, tech: 35 },
     population: 12,
     clock: { totalHours: 18.35, speed: 1, paused: false },
@@ -274,6 +277,27 @@ export function createNewSave(): GameSave {
     stage: 1,
     researched: [],
     tutorialStep: 0,
+    tutorialStatus: 'active',
+    xp: 0,
+    issues: [],
+    issueCooldowns: {},
+    feedback: [],
+    feedbackCooldowns: {},
+    timeline: [
+      {
+        id: 'founded',
+        kind: 'founded',
+        title: 'Navadhara is founded',
+        body: 'Twelve citizens, a quiet district grid and a Chief Planner with a vision.',
+        day: 1,
+        timeHours: 18.35,
+      },
+    ],
+    eventCooldowns: {},
+    seenTips: [],
+    founderFestivalTriggered: false,
+    citizens: ensureCitizens([], citizensForPopulation(12), createdAt, seedBuildings),
+    citizenRequests: [],
     avatar: { ...DEFAULT_AVATAR, accessories: { ...DEFAULT_AVATAR.accessories } },
     stats: {
       placed: 0,
@@ -282,6 +306,9 @@ export function createNewSave(): GameSave {
       visits: 0,
       festivalsHosted: 0,
       stageStartedAt: Date.now(),
+      issuesResolved: 0,
+      eventsSeen: 0,
+      feedbackReceived: 0,
     },
     avatarPos: { x: 2, z: -6 },
     victoryShown: false,
@@ -372,6 +399,78 @@ export function computeDerived(
   const expenses = upkeep + 8
   const netIncome = incomeGross - expenses
 
+  /* ── extended city systems: pollution, green cover, services, connectivity ── */
+  const roadCells = new Set<string>()
+  for (const b of buildings) if (b.typeId === 'road') roadCells.add(`${b.x},${b.z}`)
+  let unconnectedCount = 0
+  let connectedCount = 0
+  let playerUnconnectedCount = 0
+  let playerConnectedCount = 0
+  for (const b of buildings) {
+    if (b.typeId === 'road') continue
+    const def = getBuildingDef(b.typeId)
+    if (!def) continue
+    const [bw, bd] = def.footprint
+    let touches = false
+    for (let dx = -1; dx <= bw && !touches; dx++) {
+      for (let dz = -1; dz <= bd && !touches; dz++) {
+        const edge = dx === -1 || dz === -1 || dx === bw || dz === bd
+        if (!edge) continue
+        if (roadCells.has(`${b.x + dx},${b.z + dz}`)) touches = true
+      }
+    }
+    const isPlayer = b.player !== false
+    if (touches) {
+      connectedCount++
+      if (isPlayer) playerConnectedCount++
+    } else {
+      unconnectedCount++
+      if (isPlayer) playerUnconnectedCount++
+    }
+  }
+  const connectivity = buildingCount > 0 ? connectedCount / buildingCount : 1
+  const playerBuildingTotal = playerConnectedCount + playerUnconnectedCount
+  const playerConnectivity = playerBuildingTotal > 0 ? playerConnectedCount / playerBuildingTotal : 1
+
+  const greenCount =
+    (typeCounts.park ?? 0) +
+    (typeCounts.grass ?? 0) +
+    (typeCounts.neemtree ?? 0) +
+    (typeCounts.palmtree ?? 0) +
+    (typeCounts.flowerbed ?? 0)
+  const greenCover = buildingCount > 0 ? greenCount / buildingCount : 0
+
+  const pollutionRaw =
+    (typeCounts.manufacturing ?? 0) * 11 +
+    (typeCounts.datacenter ?? 0) * 4 +
+    (typeCounts.fusion ?? 0) * 2 +
+    (typeCounts.techpark ?? 0) * 2 +
+    population * 0.012 -
+    (typeCounts.park ?? 0) * 6 -
+    (typeCounts.neemtree ?? 0) * 2 -
+    (typeCounts.palmtree ?? 0) * 1.5 -
+    (typeCounts.grass ?? 0) * 0.6 -
+    (typeCounts.flowerbed ?? 0) * 0.5
+  const pollution = Math.max(0, Math.min(100, Math.round(pollutionRaw)))
+
+  const served = (serving: number) => (population > 1 ? Math.min(1, serving / Math.max(1, population)) : 1)
+  const transitCoverage = served(
+    (typeCounts.metro ?? 0) * 420 + (typeCounts.ev ?? 0) * 160 + (typeCounts.trafficlight ?? 0) * 90,
+  )
+  const healthCoverage = served((typeCounts.hospital ?? 0) * 380)
+  const educationCoverage = served((typeCounts.school ?? 0) * 300)
+  const safetyCoverage = served((typeCounts.police ?? 0) * 340)
+  const recreationCoverage = served(
+    (typeCounts.park ?? 0) * 180 +
+      (typeCounts.culture ?? 0) * 320 +
+      (typeCounts.stadium ?? 0) * 500 +
+      (typeCounts.cinema ?? 0) * 220 +
+      (typeCounts.gaming ?? 0) * 160,
+  )
+  const wasteCoverage = served(
+    (typeCounts.manufacturing ?? 0) * 340 + (typeCounts.research ?? 0) * 200 + (typeCounts.waterplant ?? 0) * 120,
+  )
+
   const happyBuilding = Math.max(-10, Math.min(20, happySum))
   const energyPenalty = energyCoverage < 0.99 ? (1 - energyCoverage) * 30 : 0
   const waterPenalty = waterCoverage < 0.99 ? (1 - waterCoverage) * 30 : 0
@@ -379,6 +478,8 @@ export function computeDerived(
   const congestionPenalty =
     buildingCount > 0 ? Math.min(8, Math.max(0, buildingCount / Math.max(4, roadCount) - 0.7) * 10) : 0
   const overCapacity = population > popCap ? 12 : 0
+  const pollutionPenalty = pollution > 55 ? (pollution - 55) * 0.28 : 0
+  const connectivityPenalty = playerBuildingTotal >= 4 ? (1 - playerConnectivity) * 7 : 0
   const parkBonus = Math.min(10, (typeCounts.park ?? 0) * 4)
 
   let happiness =
@@ -397,7 +498,9 @@ export function computeDerived(
     fx.happinessBoost +
     (researchEffects(researched).techBoost > 0 ? 4 : 0) +
     (snackActive ? 4 : 0) +
-    (festivalActive ? 10 : 0)
+    (festivalActive ? 10 : 0) -
+    pollutionPenalty -
+    connectivityPenalty
   happiness = Math.max(3, Math.min(100, happiness))
 
   return {
@@ -425,6 +528,21 @@ export function computeDerived(
     commercialCount: categoryCounts.commercial,
     publicHappiness: happyBuilding,
     congested: congestionPenalty > 3,
+    pollution,
+    greenCover,
+    greenCount,
+    transitCoverage,
+    healthCoverage,
+    educationCoverage,
+    safetyCoverage,
+    recreationCoverage,
+    wasteCoverage,
+    unconnectedCount,
+    connectedCount,
+    connectivity,
+    playerUnconnectedCount,
+    playerConnectedCount,
+    playerConnectivity,
   }
 }
 
@@ -449,8 +567,16 @@ export interface MissionEvaluation {
   completed: string[]
   stage: number
   stageUp: boolean
+  stageUpFrom?: number
   victory: boolean
   reward: { credits: number; materials: number; tech: number }
+  xp: number
+}
+
+/** XP a mission is worth when its def does not pin an explicit amount. */
+export function missionXp(m: MissionDef): number {
+  if (m.xp) return m.xp
+  return Math.round(40 + (m.reward.credits ?? 0) / 25 + (m.reward.materials ?? 0) / 2 + (m.reward.tech ?? 0))
 }
 
 export function evaluateMissions(save: GameSave, derived: DerivedStats): MissionEvaluation {
@@ -458,6 +584,7 @@ export function evaluateMissions(save: GameSave, derived: DerivedStats): Mission
   const completed = [...save.completedMissions]
   const completedNow: MissionDef[] = []
   let reward = { credits: 0, materials: 0, tech: 0 }
+  let xp = 0
   for (const m of missionsForStage(save.stage)) {
     if (completed.includes(m.id)) continue
     if (m.metric(ctx) >= m.target) {
@@ -466,23 +593,27 @@ export function evaluateMissions(save: GameSave, derived: DerivedStats): Mission
       reward.credits += m.reward.credits ?? 0
       reward.materials += m.reward.materials ?? 0
       reward.tech += m.reward.tech ?? 0
+      xp += missionXp(m)
     }
   }
   let stage = save.stage
   let stageUp = false
+  let stageUpFrom: number | undefined
   let victory = false
   const stageDone = missionsForStage(stage).every((m) => completed.includes(m.id))
   if (stageDone) {
     if (stage < 5) {
+      stageUpFrom = stage
       stage += 1
       stageUp = true
+      xp += 150
       reward.credits += 750
       reward.materials += 80
     } else {
       victory = true
     }
   }
-  return { completedNow, completed, stage, stageUp, victory, reward }
+  return { completedNow, completed, stage, stageUp, stageUpFrom, victory, reward, xp }
 }
 
 export function missionsRemaining(stage: number, completed: string[]) {

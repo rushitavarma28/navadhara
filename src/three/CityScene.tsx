@@ -20,6 +20,7 @@ import {
 import { CityCamera } from './CityCamera'
 import { CityInteraction, SelectionMarker } from './CityInteraction'
 import { PlayerController } from './PlayerController'
+import { Crowd } from './Crowd'
 import { getEnvironmentTexture } from './textures'
 import { matNeon, updateCityLighting } from './materials'
 
@@ -69,7 +70,7 @@ export function CityScene() {
       <CityBillboards />
       <Skybridges />
       <MetroLine buildings={buildings} />
-      <Pedestrians buildings={buildings} />
+      <Crowd />
       <Traffic buildings={buildings} />
       <Drones />
       <Birds />
@@ -853,152 +854,10 @@ function MetroLine({ buildings }: { buildings: PlacedBuilding[] }) {
 
 /* ────────────────────────────────── pedestrians ────────────────────────────── */
 
-interface Ped {
-  cx: number
-  cz: number
-  tx: number
-  tz: number
-  t: number
-  speed: number
-  color: string
-  scale: number
-  /** Which side of the road they keep to (+1 / -1). */
-  side: number
-  /** Current damped sidewalk offset (world units). */
-  ox: number
-  oz: number
-}
-
 function roadSet(buildings: PlacedBuilding[]) {
   const roads = new Set<string>()
   for (const b of buildings) if (b.typeId === 'road') roads.add(`${b.x},${b.z}`)
   return roads
-}
-
-function neighborOf(roads: Set<string>, x: number, z: number, avoidX: number, avoidZ: number) {
-  const options: [number, number][] = []
-  const dirs: [number, number][] = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ]
-  for (const [dx, dz] of dirs) {
-    if (dx === avoidX && dz === avoidZ) continue
-    if (roads.has(`${x + dx},${z + dz}`)) options.push([x + dx, z + dz])
-  }
-  if (!options.length) return null
-  return options[Math.floor(Math.random() * options.length)]
-}
-
-function Pedestrians({ buildings }: { buildings: PlacedBuilding[] }) {
-  const bodyRef = useRef<THREE.InstancedMesh>(null)
-  const headRef = useRef<THREE.InstancedMesh>(null)
-  const dummy = useMemo(() => new THREE.Object3D(), [])
-  const roads = useMemo(() => roadSet(buildings), [buildings])
-  const roadKeys = useMemo(() => [...roads], [roads])
-  const peds = useRef<Ped[]>([])
-  const initialized = useRef(false)
-
-  const count = Math.min(34, Math.max(8, Math.floor(roadKeys.length / 3.2)))
-
-  useEffect(() => {
-    if (!roadKeys.length) return
-    if (initialized.current) return
-    initialized.current = true
-    const colors = ['#ffb84d', '#ff5fd2', '#38d9ff', '#2dffb3', '#f2f2f2', '#ff8a3d', '#8b5cff']
-    const list: Ped[] = []
-    for (let i = 0; i < count; i++) {
-      const key = roadKeys[Math.floor(Math.random() * roadKeys.length)]
-      const [cx, cz] = key.split(',').map(Number)
-      const n = neighborOf(roads, cx, cz, 0, 0)
-      list.push({
-        cx,
-        cz,
-        tx: n ? n[0] : cx,
-        tz: n ? n[1] : cz,
-        t: Math.random(),
-        speed: 0.18 + Math.random() * 0.22,
-        color: colors[i % colors.length],
-        scale: 0.88 + Math.random() * 0.24,
-        side: Math.random() < 0.5 ? -1 : 1,
-        ox: 0,
-        oz: 0,
-      })
-    }
-    peds.current = list
-  }, [roads, roadKeys, count])
-
-  useFrame((_, dt) => {
-    if (!bodyRef.current || !headRef.current) return
-    const list = peds.current
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i]
-      p.t += dt * p.speed
-      if (p.t >= 1) {
-        p.cx = p.tx
-        p.cz = p.tz
-        p.t = 0
-        const nx = neighborOf(roads, p.cx, p.cz, p.cx - p.tx, p.cz - p.tz)
-        if (nx) {
-          p.tx = nx[0]
-          p.tz = nx[1]
-        } else {
-          const back = neighborOf(roads, p.cx, p.cz, 0, 0)
-          if (back) {
-            p.tx = back[0]
-            p.tz = back[1]
-          }
-        }
-      }
-      const ax = (p.cx - GRID / 2 + 0.5) * CELL
-      const az = (p.cz - GRID / 2 + 0.5) * CELL
-      const bx = (p.tx - GRID / 2 + 0.5) * CELL
-      const bz = (p.tz - GRID / 2 + 0.5) * CELL
-      // Walk on the sidewalk band (offset from road centre), damping the
-      // lateral offset so corners are rounded instead of teleporting sideways.
-      const alongZ = bz !== az
-      const targetOx = alongZ ? p.side * 1.45 : 0
-      const targetOz = alongZ ? 0 : p.side * 1.45
-      const k = 1 - Math.exp(-5 * dt)
-      p.ox += (targetOx - p.ox) * k
-      p.oz += (targetOz - p.oz) * k
-      const x = ax + (bx - ax) * p.t + p.ox
-      const z = az + (bz - az) * p.t + p.oz
-      const yaw = Math.atan2(bx - ax, bz - az)
-      const bob = Math.abs(Math.sin(p.t * Math.PI * 8)) * 0.06
-
-      dummy.position.set(x, (0.47 + bob) * p.scale, z)
-      dummy.rotation.set(0, yaw, 0)
-      dummy.scale.set(p.scale, p.scale, p.scale)
-      dummy.updateMatrix()
-      bodyRef.current.setMatrixAt(i, dummy.matrix)
-      bodyRef.current.setColorAt(i, new THREE.Color(p.color))
-
-      dummy.position.set(x, (1.03 + bob) * p.scale, z)
-      dummy.rotation.set(0, yaw, 0)
-      dummy.scale.set(p.scale, p.scale, p.scale)
-      dummy.updateMatrix()
-      headRef.current.setMatrixAt(i, dummy.matrix)
-    }
-    bodyRef.current.instanceMatrix.needsUpdate = true
-    if (bodyRef.current.instanceColor) bodyRef.current.instanceColor.needsUpdate = true
-    headRef.current.instanceMatrix.needsUpdate = true
-  })
-
-  if (!roadKeys.length) return null
-  return (
-    <group>
-      <instancedMesh ref={bodyRef} args={[undefined, undefined, count]} castShadow>
-        <capsuleGeometry args={[0.16, 0.5, 4, 8]} />
-        <meshStandardMaterial color="#ffffff" roughness={0.6} metalness={0.15} />
-      </instancedMesh>
-      <instancedMesh ref={headRef} args={[undefined, undefined, count]}>
-        <sphereGeometry args={[0.14, 8, 8]} />
-        <meshStandardMaterial color="#c88a61" roughness={0.6} />
-      </instancedMesh>
-    </group>
-  )
 }
 
 /* ─────────────────────────────────── traffic ───────────────────────────────── */
@@ -1298,54 +1157,133 @@ function Drones() {
 function FestivalLayer() {
   const festival = useGame((s) => s.festival)
   const refs = useRef<(THREE.Group | null)[]>([])
+  const spin = useRef<THREE.Group>(null)
   const def = festival ? FESTIVAL_MAP[festival.id] : null
-  const lanterns = useMemo(
-    () =>
-      Array.from({ length: 18 }).map((_, i) => {
-        const a = (i / 18) * Math.PI * 2
-        return { x: Math.cos(a) * 32, z: Math.sin(a) * 32, y: 16 + (i % 4) * 3, s: 0.4 + (i % 3) * 0.16 }
-      }),
-    [],
-  )
+  const pattern = def?.pattern ?? 'lanterns'
+  const palette = def?.colors?.length ? def.colors : [def?.neon ?? '#ffb84d', def?.glow ?? '#ff8a3d']
+
+  const items = useMemo(() => {
+    const mk = (count: number, radius: number, yBase: number, yVar: number) =>
+      Array.from({ length: count }).map((_, i) => {
+        const a = (i / count) * Math.PI * 2 + (i % 3) * 0.13
+        const r = radius + ((i * 37) % 10) - 5
+        return {
+          x: Math.cos(a) * r,
+          z: Math.sin(a) * r,
+          y: yBase + (i % 5) * yVar,
+          s: 0.5 + (i % 3) * 0.18,
+          c: palette[i % palette.length],
+        }
+      })
+    switch (pattern) {
+      case 'kites':
+        return mk(26, 34, 22, 3.5)
+      case 'diyas':
+        return mk(36, 30, 7, 2.2)
+      case 'colors':
+        return mk(30, 32, 9, 3)
+      case 'garba':
+        return mk(28, 26, 5, 1.2)
+      case 'rain':
+        return mk(24, 33, 12, 2.5)
+      case 'tech':
+        return mk(20, 36, 15, 4)
+      case 'tricolour':
+        return Array.from({ length: 27 }).map((_, i) => {
+          const band = Math.floor(i / 9)
+          const a = ((i % 9) / 9) * Math.PI * 2
+          return { x: Math.cos(a) * 30, z: Math.sin(a) * 30, y: 9 + band * 4.5, s: 0.7, c: palette[band % palette.length] }
+        })
+      case 'marigold':
+        return mk(38, 31, 10, 3.2)
+      default:
+        return mk(18, 32, 16, 3)
+    }
+  }, [pattern, palette])
+
   useFrame((state) => {
     refs.current.forEach((c, i) => {
-      if (!c || !lanterns[i]) return
-      c.position.y = lanterns[i].y + Math.sin(state.clock.elapsedTime * 0.9 + i) * 1.2
-      c.rotation.y += 0.004
+      if (!c || !items[i]) return
+      c.position.y = items[i].y + Math.sin(state.clock.elapsedTime * 0.9 + i) * 1.1
+      if (pattern === 'kites') {
+        c.rotation.z = Math.sin(state.clock.elapsedTime * 1.4 + i) * 0.5
+        c.rotation.y += 0.01
+      } else {
+        c.rotation.y += 0.004
+      }
     })
+    if (spin.current) {
+      if (pattern === 'garba' || pattern === 'tech' || pattern === 'tricolour') spin.current.rotation.y += 0.0016
+      if (pattern === 'marigold') spin.current.rotation.y += 0.0007
+    }
   })
   if (!def) return null
+
+  const spinning = pattern === 'garba' || pattern === 'tech' || pattern === 'tricolour' || pattern === 'marigold'
+
   return (
     <group>
-      {lanterns.map((l, i) => (
-        <group
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el
-          }}
-          position={[l.x, l.y, l.z]}
-          scale={l.s}
-        >
-          <mesh>
-            <sphereGeometry args={[0.55, 10, 10]} />
-            <meshBasicMaterial color={i % 2 ? def.neon : def.glow} toneMapped={false} transparent opacity={0.85} />
-          </mesh>
-          <mesh position={[0, 0, 0]}>
-            <sphereGeometry args={[1.1, 8, 8]} />
-            <meshBasicMaterial
-              color={def.glow}
-              transparent
-              opacity={0.09}
-              depthWrite={false}
-              blending={THREE.AdditiveBlending}
-              toneMapped={false}
-            />
-          </mesh>
-        </group>
-      ))}
-      <pointLight position={[0, 26, 0]} color={def.glow} intensity={110} distance={100} decay={1.6} />
+      <group ref={spinning ? spin : undefined}>
+        {items.map((l, i) => (
+          <group
+            key={i}
+            ref={(el) => {
+              refs.current[i] = el
+            }}
+            position={[l.x, l.y, l.z]}
+            scale={l.s}
+          >
+            {pattern === 'kites' ? (
+              <mesh rotation={[0.2, 0, Math.PI / 4]}>
+                <coneGeometry args={[0.85, 1.35, 4]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.92} />
+              </mesh>
+            ) : pattern === 'diyas' ? (
+              <>
+                <mesh position={[0, -0.22, 0]}>
+                  <cylinderGeometry args={[0.5, 0.28, 0.34, 10]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0.18, 0]}>
+                  <sphereGeometry args={[0.2, 8, 8]} />
+                  <meshBasicMaterial color="#fff3c4" toneMapped={false} transparent opacity={0.95} />
+                </mesh>
+              </>
+            ) : pattern === 'rain' ? (
+              <mesh rotation={[Math.PI, 0, 0]}>
+                <coneGeometry args={[0.95, 0.55, 10]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.9} />
+              </mesh>
+            ) : pattern === 'tech' ? (
+              <mesh>
+                <octahedronGeometry args={[0.65, 0]} />
+                <meshBasicMaterial color={l.c} toneMapped={false} wireframe transparent opacity={0.85} />
+              </mesh>
+            ) : (
+              <>
+                <mesh>
+                  <sphereGeometry args={[(pattern === 'colors' ? 0.34 : 0.55), 10, 10]} />
+                  <meshBasicMaterial color={l.c} toneMapped={false} transparent opacity={0.85} />
+                </mesh>
+                <mesh position={[0, 0, 0]}>
+                  <sphereGeometry args={[1.1, 8, 8]} />
+                  <meshBasicMaterial
+                    color={l.c}
+                    transparent
+                    opacity={0.09}
+                    depthWrite={false}
+                    blending={THREE.AdditiveBlending}
+                    toneMapped={false}
+                  />
+                </mesh>
+              </>
+            )}
+          </group>
+        ))}
+      </group>
+      <pointLight position={[0, 26, 0]} color={def.glow} intensity={pattern === 'marigold' ? 170 : 110} distance={110} decay={1.6} />
       <mesh position={[0, 0.09, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[30, 34, 64]} />
+        <ringGeometry args={pattern === 'marigold' ? [26, 34, 64] : [30, 34, 64]} />
         <meshBasicMaterial
           color={def.neon}
           transparent
@@ -1356,6 +1294,12 @@ function FestivalLayer() {
           side={THREE.DoubleSide}
         />
       </mesh>
+      {pattern === 'garba' && (
+        <mesh position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[12, 15, 48]} />
+          <meshBasicMaterial color={palette[0]} transparent opacity={0.3} blending={THREE.AdditiveBlending} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
     </group>
   )
 }

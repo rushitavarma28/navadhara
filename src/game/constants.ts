@@ -5,7 +5,7 @@ export const HALF = WORLD / 2
 
 export const SAVE_KEY = 'navadhara.save.v2'
 export const SETTINGS_KEY = 'navadhara.settings.v2'
-export const SAVE_VERSION = 2
+export const SAVE_VERSION = 3
 
 export const ROAD_RING = [5, 24]
 export const ROAD_CENTER = 15

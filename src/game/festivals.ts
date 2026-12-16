@@ -2,6 +2,22 @@ import type { FestivalDef } from './types'
 
 export const FESTIVALS: FestivalDef[] = [
   {
+    id: 'founders',
+    name: "Founder's Festival",
+    hindi: 'संस्थापक उत्सव',
+    subtitle: 'The day Navadhara became a city',
+    desc: 'Marigold torans, brass lamps, dhol drums and a sky full of lanterns. The city celebrates its founding objectives — and you, its planner.',
+    cost: 0,
+    neon: '#ffb84d',
+    glow: '#ff3d9a',
+    icon: 'diya',
+    pattern: 'marigold',
+    colors: ['#ff9a1f', '#ffd24d', '#ff3d9a', '#ff8a3d'],
+    durationHours: 6,
+    milestoneOnly: true,
+    completionCredits: 1200,
+  },
+  {
     id: 'diwali',
     name: 'Diwali',
     hindi: 'दीपावली',
@@ -11,6 +27,9 @@ export const FESTIVALS: FestivalDef[] = [
     neon: '#ffb84d',
     glow: '#ff8a3d',
     icon: 'diya',
+    pattern: 'diyas',
+    colors: ['#ffb84d', '#ffd24d', '#ff8a3d', '#fff3c4'],
+    completionCredits: 650,
   },
   {
     id: 'holi',
@@ -22,6 +41,9 @@ export const FESTIVALS: FestivalDef[] = [
     neon: '#ff3d9a',
     glow: '#2dffb3',
     icon: 'colors',
+    pattern: 'colors',
+    colors: ['#ff3d9a', '#22e3ff', '#2dffb3', '#ffd24d'],
+    completionCredits: 550,
   },
   {
     id: 'navratri',
@@ -33,6 +55,24 @@ export const FESTIVALS: FestivalDef[] = [
     neon: '#ff5fd2',
     glow: '#ffd24d',
     icon: 'garba',
+    pattern: 'garba',
+    colors: ['#ff5fd2', '#ffd24d', '#ff8a3d', '#8b5cff'],
+    completionCredits: 550,
+  },
+  {
+    id: 'makar',
+    name: 'Makar Sankranti',
+    hindi: 'मकर संक्रांति',
+    subtitle: 'Kites over the harvest sun',
+    desc: 'The sky fills with kites — patang in saffron, pink and sky-blue. Til-gud sweets, drum circles and rooftops full of laughter.',
+    cost: 420,
+    neon: '#ffb84d',
+    glow: '#38d9ff',
+    icon: 'kite',
+    pattern: 'kites',
+    colors: ['#ff8a3d', '#ff3d9a', '#38d9ff', '#ffd24d'],
+    unlockLevel: 2,
+    completionCredits: 500,
   },
   {
     id: 'swatantrata',
@@ -44,6 +84,24 @@ export const FESTIVALS: FestivalDef[] = [
     neon: '#ff8a3d',
     glow: '#2dffb3',
     icon: 'flag',
+    pattern: 'tricolour',
+    colors: ['#ff8a3d', '#f4f7ff', '#2dffb3'],
+    completionCredits: 480,
+  },
+  {
+    id: 'republic',
+    name: 'Republic Day',
+    hindi: 'गणतंत्र दिवस',
+    subtitle: 'The Constitution in lights',
+    desc: 'Ashoka-chakra light wheels turn above the boulevards. School bands, tableau parades and a city-wide flag hoist at dawn.',
+    cost: 480,
+    neon: '#5b8dff',
+    glow: '#ff8a3d',
+    icon: 'flag',
+    pattern: 'tricolour',
+    colors: ['#ff8a3d', '#f4f7ff', '#2dffb3', '#5b8dff'],
+    unlockLevel: 4,
+    completionCredits: 620,
   },
   {
     id: 'monsoon',
@@ -55,6 +113,9 @@ export const FESTIVALS: FestivalDef[] = [
     neon: '#38d9ff',
     glow: '#8b5cff',
     icon: 'rain',
+    pattern: 'rain',
+    colors: ['#38d9ff', '#8b5cff', '#2dffb3', '#a9dfff'],
+    completionCredits: 420,
   },
   {
     id: 'tech-expo',
@@ -66,11 +127,22 @@ export const FESTIVALS: FestivalDef[] = [
     neon: '#22e3ff',
     glow: '#8b5cff',
     icon: 'tech',
+    pattern: 'tech',
+    colors: ['#22e3ff', '#8b5cff', '#2dffb3', '#38d9ff'],
+    unlockLevel: 3,
+    completionCredits: 800,
   },
 ]
+
+/** festivals the player can pay to host (milestone festivals excluded) */
+export const HOSTABLE_FESTIVALS = FESTIVALS.filter((f) => !f.milestoneOnly)
 
 export const FESTIVAL_MAP: Record<string, FestivalDef> = Object.fromEntries(
   FESTIVALS.map((f) => [f.id, f]),
 )
 
 export const FESTIVAL_DURATION_HOURS = 3
+
+export function festivalDuration(id: string): number {
+  return FESTIVAL_MAP[id]?.durationHours ?? FESTIVAL_DURATION_HOURS
+}

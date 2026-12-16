@@ -10,6 +10,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sfxVolume: 0.62,
   autoWeather: true,
   showGrid: true,
+  aiEndpoint: '',
+  aiModel: 'gpt-4o-mini',
+  aiApiKey: '',
 }
 
 export function sanitizeSave(raw: unknown): GameSave | null {
@@ -63,7 +66,32 @@ export function sanitizeSave(raw: unknown): GameSave | null {
     completedMissions: Array.isArray(r.completedMissions) ? r.completedMissions : [],
     stage: Math.min(5, Math.max(1, r.stage ?? 1)),
     researched: Array.isArray(r.researched) ? r.researched : [],
-    tutorialStep: r.tutorialStep ?? 3,
+    tutorialStep: Math.max(0, Math.min(3, r.tutorialStep ?? 3)),
+    tutorialStatus:
+      r.tutorialStatus === 'active' || r.tutorialStatus === 'skipped' || r.tutorialStatus === 'completed'
+        ? r.tutorialStatus
+        : r.tutorialStep !== undefined && r.tutorialStep < 3 && (r.stats?.placed ?? 0) === 0
+          ? 'active'
+          : 'completed',
+    xp: Math.max(0, Number.isFinite(r.xp) ? (r.xp as number) : 0),
+    issues: Array.isArray(r.issues) ? r.issues.filter((i) => i && typeof i.defId === 'string').slice(0, 60) : [],
+    issueCooldowns:
+      r.issueCooldowns && typeof r.issueCooldowns === 'object' ? r.issueCooldowns : {},
+    feedback: Array.isArray(r.feedback) ? r.feedback.filter((f) => f && typeof f.text === 'string').slice(0, 40) : [],
+    feedbackCooldowns:
+      r.feedbackCooldowns && typeof r.feedbackCooldowns === 'object' ? r.feedbackCooldowns : {},
+    timeline: Array.isArray(r.timeline) ? r.timeline.filter((t) => t && typeof t.kind === 'string').slice(0, 120) : [],
+    eventCooldowns:
+      r.eventCooldowns && typeof r.eventCooldowns === 'object' ? r.eventCooldowns : {},
+    seenTips: Array.isArray(r.seenTips) ? r.seenTips.filter((t) => typeof t === 'string') : [],
+    founderFestivalTriggered:
+      r.founderFestivalTriggered ?? (typeof r.stage === 'number' && r.stage > 1),
+    citizens: Array.isArray(r.citizens)
+      ? r.citizens.filter((c) => c && typeof c.id === 'string' && c.appearance).slice(0, 40)
+      : [],
+    citizenRequests: Array.isArray(r.citizenRequests)
+      ? r.citizenRequests.filter((q) => q && typeof q.id === 'string').slice(0, 60)
+      : [],
     avatar: {
       ...DEFAULT_AVATAR,
       ...(r.avatar ?? {}),
@@ -76,6 +104,9 @@ export function sanitizeSave(raw: unknown): GameSave | null {
       visits: r.stats?.visits ?? 0,
       festivalsHosted: r.stats?.festivalsHosted ?? 0,
       stageStartedAt: r.stats?.stageStartedAt ?? Date.now(),
+      issuesResolved: r.stats?.issuesResolved ?? 0,
+      eventsSeen: r.stats?.eventsSeen ?? 0,
+      feedbackReceived: r.stats?.feedbackReceived ?? 0,
     },
     avatarPos: {
       x: Number.isFinite(r.avatarPos?.x) ? (r.avatarPos!.x as number) : 6,

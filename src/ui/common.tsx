@@ -46,6 +46,9 @@ export type IconName =
   | 'plus'
   | 'minus'
   | 'avatar'
+  | 'bell'
+  | 'search'
+  | 'kite'
 
 const paths: Record<IconName, ReactNode> = {
   credits: <text x="12" y="17" textAnchor="middle" fontSize="15" fontWeight="700" fill="currentColor" stroke="none">₹</text>,
@@ -93,6 +96,9 @@ const paths: Record<IconName, ReactNode> = {
   chevron: <path d="M9 6l6 6-6 6" />,
   plus: <path d="M12 4v16M4 12h16" />,
   minus: <path d="M4 12h16" />,
+  bell: <path d="M12 3a6 6 0 00-6 6v4l-2 3h16l-2-3V9a6 6 0 00-6-6zM10 19a2 2 0 004 0" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5" /></>,
+  kite: <path d="M12 2l7 9-7 10L5 11l7-9zM5 11h14M12 21l-1.5 2.5" />,
 }
 
 export function Icon({
